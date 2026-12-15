@@ -1485,6 +1485,8 @@ nav.tabs button.on { border-bottom-color: var(--accent); }
   };
 
   // =================================================================== D3 reconocimiento
+  // Puertos que cualquier teléfono o PC usa hacia internet (web, QUIC, push de Google, WhatsApp/XMPP, IPsec, NTP, DNS, ping)
+  const PUERTOS_COMUNES = new Set(["80", "443", "53", "123", "500", "4500", "5222", "5223", "5228", "3478", "19302", "8080", "8443", "7", "0", "undefined"]);
   const reconocimiento = {
     id: "reconocimiento", nombre: "Reconocimiento y escaneo", icono: "radar",
     descripcion: "Barridos de puertos y de equipos, desde adentro o desde internet.",
@@ -1496,16 +1498,33 @@ nav.tabs button.on { border-bottom-color: var(--accent); }
         const puertos = uniq(r.ev.map((e) => e.dport));
         const destinos = uniq(r.ev.map((e) => e.dstip));
         if (puertos.length < c.escaneoPuertos && destinos.length < c.escaneoHosts) continue;
-        const bloq = r.ev.filter((e) => e.accion === "bloqueo").length;
-        const respondieron = uniq(r.ev.filter((e) => e.accion === "permitido").map((e) => e.dstip));
         const int = c.interno(r.k);
         const users = uniq(r.ev.map((e) => e.usuario));
+        // Desde adentro solo es barrido lo que apunta a la red interna. Un teléfono al que el firewall le bloquea
+        // TikTok o Instagram reintenta miles de veces contra decenas de IPs de internet en el 443: eso no es un escaneo.
+        let ev = r.ev, modo = int ? "interno" : "entrante";
+        if (int) {
+          const evI = r.ev.filter((e) => c.interno(e.dstip));
+          const pI = uniq(evI.map((e) => e.dport)), dI = uniq(evI.map((e) => e.dstip));
+          if (pI.length >= c.escaneoPuertos || dI.length >= c.escaneoHosts) ev = evI;
+          else {
+            const evE = r.ev.filter((e) => !c.interno(e.dstip) && !PUERTOS_COMUNES.has(String(e.dport)));
+            if (uniq(evE.map((e) => e.dport)).length < c.escaneoPuertos) continue;
+            ev = evE; modo = "saliente";
+          }
+        }
+        const pu = uniq(ev.map((e) => e.dport)), de = uniq(ev.map((e) => e.dstip));
+        const bloq = ev.filter((e) => e.accion === "bloqueo").length;
+        const respondieron = uniq(ev.filter((e) => e.accion === "permitido").map((e) => e.dstip));
         out.push(det({
-          detector: this.id, eventos: r.ev, tactica: int ? "TA0007" : "TA0043", tecnica: int ? "T1046" : "T1595",
-          sev: int ? 3 : bloq === r.ev.length ? 1 : 2,
-          titulo: int ? `Barrido de red interno desde ${r.k}${users.length ? ` (${users[0]})` : ""}` : `Escaneo de puertos desde internet: ${r.k}${r.ev[0].pais ? ` (${r.ev[0].pais})` : ""}`,
-          resumen: `${r.ev.length} conexiones a ${destinos.length} equipo(s) y ${puertos.length} puerto(s) en ${fmtDur(r.ev[r.ev.length - 1].ts - r.ev[0].ts)}; ${bloq} bloqueadas.${respondieron.length && int ? ` Respondieron: ${lista(respondieron, 6)}.` : ""}${users.length ? ` La IP pertenece al túnel VPN de ${users.join(", ")}.` : ""}`,
-          entidades: [{ t: "ip", v: r.k, rol: "origen" }, ...users.map((u) => ({ t: "usuario", v: u, rol: "rel" }))],
+          detector: this.id, eventos: ev, tactica: modo === "interno" ? "TA0007" : "TA0043", tecnica: modo === "interno" ? "T1046" : "T1595",
+          sev: modo === "interno" ? 3 : modo === "saliente" ? 2 : bloq === ev.length ? 1 : 2,
+          titulo: modo === "interno" ? `Barrido de red interno desde ${r.k}${users.length ? ` (${users[0]})` : ""}`
+            : modo === "saliente" ? `Escaneo de puertos hacia internet desde ${r.k}${users.length ? ` (${users[0]})` : ""}`
+            : `Escaneo de puertos desde internet: ${r.k}${ev[0].pais ? ` (${ev[0].pais})` : ""}`,
+          resumen: `${ev.length} conexiones a ${de.length} equipo(s) ${modo === "interno" ? "internos " : ""}y ${pu.length} puerto(s) en ${fmtDur(ev[ev.length - 1].ts - ev[0].ts)}; ${bloq} bloqueadas.${respondieron.length && modo === "interno" ? ` Respondieron: ${lista(respondieron, 6)}.` : ""}${users.length ? ` La IP pertenece al túnel VPN de ${users.join(", ")}.` : ""}`,
+          entidades: [{ t: "ip", v: r.k, rol: "origen" }, ...users.map((u) => ({ t: "usuario", v: u, rol: "rel" })),
+            ...(modo === "interno" ? de.slice(0, 25).map((ip) => ({ t: "ip", v: ip, rol: "objetivo" })) : [])],
         }));
       }
       return out;
