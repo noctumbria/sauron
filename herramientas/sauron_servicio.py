@@ -39,7 +39,7 @@ import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "2.1"
+VERSION = "2.2"
 CASA = os.path.join(os.path.expanduser("~"), ".sauron")
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ORIGENES_BASE = ["https://noctumbria.github.io", "null", "http://127.0.0.1", "http://localhost"]
@@ -314,7 +314,8 @@ class FortiGate(Fuente):
             raise RuntimeError("sin token de API")
         self.ctx = ssl.create_default_context() if self.cfg.get("verificar_tls") else ssl._create_unverified_context()
         self.vistos = collections.OrderedDict()
-        self.estado["detalle"] = "API REST · eventos, DNS y web bloqueados, tráfico denegado y subidas grandes"
+        self.dhcp_t = 0
+        self.estado["detalle"] = "API REST · eventos, DNS y web bloqueados, tráfico denegado, subidas grandes y DHCP"
 
     def _get(self, ruta):
         r = urllib.request.Request(self.url + ruta, headers={"Authorization": "Bearer " + self.token})
@@ -338,7 +339,24 @@ class FortiGate(Fuente):
                 partes.append(f'{k}="{s}"')
         return " ".join(partes)
 
+    def leer_dhcp(self):
+        """Concesiones DHCP vigentes: dan el nombre del equipo que tiene cada IP ahora (solo lectura, /monitor)."""
+        if ahora() - self.dhcp_t < float(self.cfg.get("dhcp_cada_s", 120)):
+            return
+        self.dhcp_t = ahora()
+        try:
+            res = self._get("/api/v2/monitor/system/dhcp").get("results") or []
+        except Exception as e:
+            log(f"FortiGate: no se pudieron leer las concesiones DHCP ({e})")
+            return
+        self.srv.fichas["dhcp"] = {x["ip"]: {"n": (x.get("hostname") or "").strip(), "mac": x.get("mac") or "", "red": x.get("interface") or "",
+                                             "vence": x.get("expire_time")} for x in res if x.get("ip")}
+        self.srv.fichas["dhcp_leido"] = ahora()
+        self.srv.fichas.pop("_nombres", None)
+
     def ciclo(self):
+        if self.cfg.get("dhcp", True):
+            self.leer_dhcp()
         lineas, errores = [], []
         for tipo, sub, ruta, filtro, filas in self.CONSULTAS:
             q = f"/api/v2/log/memory/{ruta}?rows={filas}" + (f"&filter={urllib.parse.quote(filtro)}" if filtro else "")
@@ -459,14 +477,20 @@ function Buscar-Ldap($filtro, $props) {
   [void]$ds.PropertiesToLoad.AddRange([string[]]$props); $ds.FindAll()
 }
 function Leer-Prop($r, $n) { $v = $r.Properties[$n]; if ($v -and $v.Count) { return $v[0] } else { return $null } }
-$usuarios = foreach ($r in (Buscar-Ldap '(&(objectCategory=person)(objectClass=user))' @('samaccountname','displayname','useraccountcontrol','lastlogontimestamp','pwdlastset','whencreated','admincount','serviceprincipalname','lockouttime','objectsid','userprincipalname'))) {
+$dnSam = @{}
+$usuarios = foreach ($r in (Buscar-Ldap '(&(objectCategory=person)(objectClass=user))' @('samaccountname','displayname','useraccountcontrol','lastlogontimestamp','pwdlastset','whencreated','admincount','serviceprincipalname','lockouttime','objectsid','userprincipalname','distinguishedname','title','department','mail','description'))) {
   $sid = [Security.Principal.SecurityIdentifier]::new([byte[]](Leer-Prop $r 'objectsid'), 0).Value
-  [pscustomobject]@{ sam = [string](Leer-Prop $r 'samaccountname'); nombre = [string](Leer-Prop $r 'displayname'); upn = [string](Leer-Prop $r 'userprincipalname'); uac = [int](Leer-Prop $r 'useraccountcontrol')
+  $dnSam[[string](Leer-Prop $r 'distinguishedname')] = [string](Leer-Prop $r 'samaccountname')
+  [pscustomobject]@{ cargo = [string](Leer-Prop $r 'title'); depto = [string](Leer-Prop $r 'department'); correo = [string](Leer-Prop $r 'mail'); desc = [string](Leer-Prop $r 'description')
+ sam = [string](Leer-Prop $r 'samaccountname'); nombre = [string](Leer-Prop $r 'displayname'); upn = [string](Leer-Prop $r 'userprincipalname'); uac = [int](Leer-Prop $r 'useraccountcontrol')
     ultimo = Leer-FileTime (Leer-Prop $r 'lastlogontimestamp'); clave = Leer-FileTime (Leer-Prop $r 'pwdlastset'); creado = Leer-FechaGen (Leer-Prop $r 'whencreated'); admincount = [int](Leer-Prop $r 'admincount')
     spn = [int]$r.Properties['serviceprincipalname'].Count; bloqueo = Leer-FileTime (Leer-Prop $r 'lockouttime'); rid = [int]($sid.Split('-')[-1]) }
 }
-$equipos = foreach ($r in (Buscar-Ldap '(objectCategory=computer)' @('name','operatingsystem','operatingsystemversion','lastlogontimestamp','useraccountcontrol','whencreated','primarygroupid','dnshostname'))) {
-  [pscustomobject]@{ nombre = [string](Leer-Prop $r 'name'); so = [string](Leer-Prop $r 'operatingsystem'); version = [string](Leer-Prop $r 'operatingsystemversion'); ultimo = Leer-FileTime (Leer-Prop $r 'lastlogontimestamp')
+$equipos = foreach ($r in (Buscar-Ldap '(objectCategory=computer)' @('name','operatingsystem','operatingsystemversion','lastlogontimestamp','useraccountcontrol','whencreated','primarygroupid','dnshostname','description','managedby','location'))) {
+  $mb = [string](Leer-Prop $r 'managedby')
+  [pscustomobject]@{ desc = [string](Leer-Prop $r 'description'); ubic = [string](Leer-Prop $r 'location')
+    resp = $(if (-not $mb) { '' } elseif ($dnSam.ContainsKey($mb)) { $dnSam[$mb] } else { ($mb -split ',')[0] -replace '^CN=','' })
+ nombre = [string](Leer-Prop $r 'name'); so = [string](Leer-Prop $r 'operatingsystem'); version = [string](Leer-Prop $r 'operatingsystemversion'); ultimo = Leer-FileTime (Leer-Prop $r 'lastlogontimestamp')
     uac = [int](Leer-Prop $r 'useraccountcontrol'); creado = Leer-FechaGen (Leer-Prop $r 'whencreated'); dc = ([int](Leer-Prop $r 'primarygroupid') -eq 516) }
 }
 $privSids = @("$sidDom-512","$sidDom-518","$sidDom-519","$sidDom-520","$sidDom-526","$sidDom-527",'S-1-5-32-544','S-1-5-32-548','S-1-5-32-549','S-1-5-32-550','S-1-5-32-551')
@@ -487,10 +511,26 @@ foreach ($n in $extra) {
   $grupos += [pscustomobject]@{ nombre = $n; sid = ''; privilegiado = $false; miembros = $miembros }
 }
 $gpos = @(Buscar-Ldap '(objectClass=groupPolicyContainer)' @('displayname')).Count
-[pscustomobject]@{ dominio = ($nc -replace 'DC=','' -replace ',','.'); sid = $sidDom; servidor = $srv
-  politica = [pscustomobject]@{ largo_min = [int]$dom.Properties['minPwdLength'][0]; umbral_bloqueo = [int]$dom.Properties['lockoutThreshold'][0]; historial = [int]$dom.Properties['pwdHistoryLength'][0]
+$politica = [pscustomobject]@{ largo_min = [int]$dom.Properties['minPwdLength'][0]; umbral_bloqueo = [int]$dom.Properties['lockoutThreshold'][0]; historial = [int]$dom.Properties['pwdHistoryLength'][0]
     vigencia_dias = $(try { [int]([TimeSpan]::FromTicks([Math]::Abs([int64]$dom.ConvertLargeIntegerToInt64($dom.Properties['maxPwdAge'][0]))).TotalDays) } catch { -1 }) }
-  gpos = $gpos; usuarios = @($usuarios); equipos = @($equipos); grupos = @($grupos) } | ConvertTo-Json -Depth 5 -Compress
+# Zona DNS integrada en el AD: registros A del dominio (IP -> nombre de equipo). ts = horas desde 1601 (0 = estático)
+$dominio = ($nc -replace 'DC=','' -replace ',','.')
+$dnsA = @()
+foreach ($base in @("DC=DomainDnsZones,$nc", "CN=MicrosoftDNS,CN=System,$nc")) {
+  try {
+    $ds = New-Object DirectoryServices.DirectorySearcher((Abrir-Ldap $base)); $ds.PageSize = 1000; $ds.Filter = '(&(objectClass=dnsNode)(!(dNSTombstoned=TRUE)))'
+    [void]$ds.PropertiesToLoad.AddRange([string[]]@('name','dnsrecord','distinguishedname'))
+    foreach ($r in $ds.FindAll()) {
+      $n = [string](Leer-Prop $r 'name'); $zona = (([string](Leer-Prop $r 'distinguishedname')) -split ',')[1] -replace '^DC=',''
+      if ($zona -ne $dominio -or $n -match '^[@_]|\.|^(DomainDnsZones|ForestDnsZones)$') { continue }
+      foreach ($b in $r.Properties['dnsrecord']) { $b = [byte[]]$b
+        if ($b.Length -ge 28 -and [BitConverter]::ToUInt16($b, 2) -eq 1) { $dnsA += [pscustomobject]@{ n = [string]$n; ip = [string]('{0}.{1}.{2}.{3}' -f $b[24], $b[25], $b[26], $b[27]); ts = [int64][BitConverter]::ToUInt32($b, 20) } } }
+    }
+  } catch { }
+}
+[pscustomobject]@{ dominio = ($nc -replace 'DC=','' -replace ',','.'); sid = $sidDom; servidor = $srv
+  politica = $politica
+  gpos = $gpos; usuarios = @($usuarios); equipos = @($equipos); grupos = @($grupos); dns = @($dnsA) } | ConvertTo-Json -Depth 5 -Compress
 """
 
 UAC_DESHABILITADA, UAC_SIN_CLAVE, UAC_NO_VENCE, UAC_SIN_PREAUT = 0x2, 0x20, 0x10000, 0x400000
@@ -631,6 +671,7 @@ class ActiveDirectory(Fuente):
         cambios = self.comparar(self.anterior, inv) if self.anterior else []
         self.anterior = inv
         self.srv.fichas["ad"] = inv
+        self.srv.fichas.pop("_nombres", None)
         os.makedirs(os.path.dirname(self.archivo), exist_ok=True)
         with open(self.archivo, "w", encoding="utf-8") as fh:
             json.dump(inv, fh)
@@ -795,6 +836,7 @@ class Bitdefender(Fuente):
                                             "tipo": {1: "equipo", 2: "máquina virtual", 3: "EC2", 4: "VM de Azure"}.get(e.get("machineType"), ""),
                                             "politica": ((e.get("policy") or {}).get("name") or "") if isinstance(e.get("policy"), dict) else ""} for e in equipos]
         self.srv.fichas["bitdefender_leido"] = ahora()
+        self.srv.fichas.pop("_nombres", None)
         sin = [e for e in equipos if not e.get("isManaged")]
         so = collections.Counter((e.get("operatingSystemVersion") or "s/i").split(" (")[0] for e in equipos)
         hall = []
@@ -1088,6 +1130,144 @@ def _dns_inverso(ip, espera=1.5):
     return res.get("n")
 
 
+FILETIME_HORAS_EPOCH = 11644473600  # segundos entre 1601-01-01 y 1970-01-01
+
+
+def mapa_nombres(srv):
+    """IP interna -> nombre del equipo que la tiene, cruzando (en este orden de confianza) las concesiones DHCP del FortiGate,
+    la zona DNS del AD (registros recientes de equipos del dominio), los servidores Linux vigilados y, al final, la IP que
+    reporta el agente de Bitdefender (puede ser la de la casa del usuario: 192.168.0.x choca con la red de servidores).
+    Se recalcula cada 30 s."""
+    cache = srv.fichas.get("_nombres")
+    if cache and ahora() - cache[0] < 30:
+        return cache[1]
+    ad = srv.fichas.get("ad") or {}
+    eq_ad = {e["nombre"].lower(): e for e in ad.get("equipos") or []}
+    cand = collections.defaultdict(list)  # ip -> [(prioridad, -fecha, nombre, fuente, extra)]
+
+    def poner(ip, nombre, prio, fuente, fecha=0, **extra):
+        nombre = (nombre or "").strip()
+        if not ip or not nombre or not ES_IP.fullmatch(ip) or ip.startswith(("127.", "0.", "169.254.")):
+            return
+        corto = nombre.split(".")[0] if not ES_IP.fullmatch(nombre) else nombre
+        cand[ip].append((prio, -(fecha or 0), corto, fuente, extra))
+    for ip, d in (srv.fichas.get("dhcp") or {}).items():
+        poner(ip, d.get("n"), 0, "DHCP del FortiGate", ahora(), mac=d.get("mac"), red=d.get("red"))
+    for b in srv.fichas.get("bitdefender") or []:
+        poner(b.get("ip"), b.get("nombre"), 6, "Bitdefender", ahora() - 60)
+    for r in ad.get("dns") or []:
+        ts = int(r.get("ts") or 0)
+        fecha = (ts * 3600 - FILETIME_HORAS_EPOCH) if ts else 1
+        es_eq = (r.get("n") or "").lower() in eq_ad
+        prio = 4 if ts == 0 else 1 if es_eq and ahora() - fecha < 15 * 86400 else 5
+        poner(r.get("ip"), r.get("n"), prio, "DNS del AD" + (" (estático)" if ts == 0 else ""), fecha)
+    fu = srv.cfg.get("fuentes") or {}
+    for sv in (fu.get("linux") or {}).get("servidores") or []:
+        poner(sv.get("host"), sv.get("nombre"), 2, "SAURON (servidor Linux vigilado)", 1)
+    for hn, sv in (srv.fichas.get("linux_nombres") or {}).items():
+        poner(sv.get("ip"), hn, 3, "SAURON (hostname del servidor)", 2)
+    out = {}
+    for ip, cs in cand.items():
+        cs.sort(key=lambda x: (x[0], x[1]))
+        mejor = cs[0]
+        n = mejor[2]
+        e = eq_ad.get(n.lower())
+        d = {"n": n, "f": sorted({c[3] for c in cs if c[2].lower() == n.lower()}), "ad": bool(e)}
+        if e:
+            d.update(so=e.get("so") or "", resp=e.get("resp") or "")
+        for c in cs:
+            if c[2].lower() == n.lower() and c[4]:
+                d.update({k: v for k, v in c[4].items() if v})
+        otros = []
+        for c in cs:
+            if c[2].lower() != n.lower() and c[2].lower() not in [o.lower() for o in otros]:
+                otros.append(c[2])
+        if otros:
+            d["otros"] = otros[:5]
+        out[ip] = d
+    srv.fichas["_nombres"] = (ahora(), out)
+    return out
+
+
+def equipos_de_cuenta(ad, u, nombres):
+    """Equipos asignados a una cuenta: «Administrado por» (managedBy), la cuenta o su nombre en la descripción, o el nombre
+    del equipo con la cuenta (convención habitual: JPEREZ-NB, JPEREZ-PC). Incluye dispositivos de la red con ese nombre."""
+    sam = u["sam"].lower()
+    re_sam = re.compile(rf"(?<![a-z0-9]){re.escape(sam)}(?![a-z0-9])") if len(sam) >= 4 else None
+    nom = (u.get("nombre") or "").lower().strip()
+    por_nombre = {}
+    for ip, d in nombres.items():
+        por_nombre.setdefault(d["n"].lower(), []).append(ip)
+    res = []
+    for e in ad.get("equipos") or []:
+        desc = (e.get("desc") or "").lower()
+        por = "administrado por (managedBy)" if (e.get("resp") or "").lower() == sam else \
+              "descripción del equipo" if ((re_sam and re_sam.search(desc)) or (len(nom) > 5 and nom in desc)) else \
+              "nombre del equipo" if re_sam and re_sam.search(e["nombre"].lower()) else None
+        if por:
+            res.append({"nombre": e["nombre"], "so": e.get("so"), "por": por, "desc": e.get("desc") or "", "ultimo": e.get("ultimo"), "ad": True,
+                        "habilitado": not ((e.get("uac") or 0) & UAC_DESHABILITADA), "ips": por_nombre.get(e["nombre"].lower(), [])[:3]})
+    if re_sam:  # teléfonos y equipos fuera del dominio que se anuncian con su nombre (DHCP)
+        ya = {x["nombre"].lower() for x in res}
+        for n, ips in por_nombre.items():
+            if n not in ya and re_sam.search(n):
+                d = nombres[ips[0]]
+                ya.add(n)
+                res.append({"nombre": d["n"], "so": "", "por": "dispositivo en la red (" + ", ".join(d["f"]) + ")", "ad": False, "habilitado": True, "ips": ips[:3]})
+    return res[:10]
+
+
+def buscar_directorio(srv, q, maximo=8):
+    """Búsqueda simple en el inventario: cuentas y equipos del AD, Entra ID, Bitdefender e IPs con nombre."""
+    q = (q or "").lower().strip()
+    if len(q) < 2:
+        return []
+    ad = srv.fichas.get("ad") or {}
+    en = srv.fichas.get("entra") or {}
+    nombres = mapa_nombres(srv)
+    ip_de = {}
+    for ip, d in nombres.items():
+        ip_de.setdefault(d["n"].lower(), []).append(ip)
+    res, vistos = [], set()
+
+    def agregar(cat, t, v, etq, sub, campos, extra=None):
+        k = (t, v.lower())
+        if k in vistos:
+            return
+        hay = " ".join(x for x in campos if x).lower()
+        if q not in hay:
+            return
+        vistos.add(k)
+        exacto = 0 if v.lower() == q else 1 if v.lower().startswith(q) else 2 if any(str(x).lower().startswith(q) for x in campos if x) else 3
+        res.append({"cat": cat, "t": t, "v": v, "etq": etq, "sub": sub, "r": exacto, **(extra or {})})
+    for u in ad.get("usuarios") or []:
+        hab = not (u["uac"] & UAC_DESHABILITADA)
+        agregar("Cuentas del AD", "usuario", u["sam"].lower(), u["sam"], " · ".join(x for x in [u.get("nombre"), u.get("cargo"), u.get("depto"), "" if hab else "deshabilitada"] if x),
+                [u["sam"], u.get("nombre"), u.get("upn"), u.get("correo"), u.get("cargo"), u.get("depto")], {"hab": hab})
+    for e in ad.get("equipos") or []:
+        hab = not ((e.get("uac") or 0) & UAC_DESHABILITADA)
+        ips = ip_de.get(e["nombre"].lower(), [])
+        agregar("Equipos del AD", "host", e["nombre"].lower(), e["nombre"],
+                " · ".join(x for x in [e.get("so"), ", ".join(ips[:2]), e.get("resp") and "de " + e["resp"], e.get("desc"), "" if hab else "deshabilitado"] if x),
+                [e["nombre"], e.get("desc"), e.get("resp"), e.get("so"), *ips], {"hab": hab})
+    for ip, d in nombres.items():
+        agregar("Direcciones IP", "ip", ip, ip, f"{d['n']} · {', '.join(d['f'])}" + (f" · {d['mac']}" if d.get("mac") else ""), [ip, d["n"], d.get("mac"), *(d.get("otros") or [])])
+    for b in srv.fichas.get("bitdefender") or []:
+        agregar("Equipos con Bitdefender", "host", b["nombre"].split(".")[0].lower(), b["nombre"], " · ".join(x for x in [b.get("ip"), b.get("so"), "" if b.get("protegido") else "sin agente"] if x),
+                [b["nombre"], b.get("fqdn"), b.get("ip")])
+    for u in en.get("usuarios") or []:
+        base = u["upn"].split("@")[0].lower()
+        if ("usuario", base) in vistos:
+            continue
+        agregar("Cuentas de Entra ID", "usuario", u["upn"].lower(), u["upn"], "invitado externo" if u.get("tipo") == "Guest" else "Microsoft 365", [u["upn"], u.get("nombre")])
+    res.sort(key=lambda x: (x["r"], x["etq"].lower()))
+    por_cat = collections.defaultdict(list)
+    for x in res:
+        if len(por_cat[x["cat"]]) < maximo:
+            por_cat[x["cat"]].append(x)
+    return [x for cat in por_cat.values() for x in cat]
+
+
 def ficha_entidad(srv, t, v, alias):
     """Todo lo que el inventario sabe de una cuenta, un equipo o una IP. Solo lee lo que ya está en memoria (más un DNS inverso)."""
     ad = srv.fichas.get("ad") or {}
@@ -1106,6 +1286,8 @@ def ficha_entidad(srv, t, v, alias):
                          "ultimo": u.get("ultimo"), "clave": u.get("clave"), "creado": u.get("creado"), "bloqueo": u.get("bloqueo"),
                          "clave_no_vence": bool(uac & UAC_NO_VENCE), "sin_clave": bool(uac & UAC_SIN_CLAVE), "sin_preaut": bool(uac & UAC_SIN_PREAUT),
                          "spn": u.get("spn") or 0, "admincount": u.get("admincount") or 0, "rid": u.get("rid"),
+                         "cargo": u.get("cargo") or "", "depto": u.get("depto") or "", "correo": u.get("correo") or "", "desc": u.get("desc") or "",
+                         "equipos": equipos_de_cuenta(ad, u, mapa_nombres(srv)),
                          "grupos": sorted({g["nombre"] for g in ad.get("grupos") or [] if u["sam"].lower() in {m.lower() for m in g.get("miembros") or []}}),
                          "grupos_priv": sorted({g["nombre"] for g in ad.get("grupos") or [] if g.get("privilegiado") and u["sam"].lower() in {m.lower() for m in g.get("miembros") or []}})}
         upns = {c} | ({u["upn"].lower()} if u and u.get("upn") else set())
@@ -1116,19 +1298,33 @@ def ficha_entidad(srv, t, v, alias):
         return out
     ips = [x for x in [v] + list(alias) if ES_IP.fullmatch(x or "")][:4]
     nombres = set()
+    mapa = mapa_nombres(srv)
     if t == "host":
         nombres.add(v.split(".")[0].lower())
+        for ip, d in mapa.items():  # IPs que hoy tiene ese equipo
+            if d["n"].lower() in nombres and ip not in ips and len(ips) < 6:
+                ips.append(ip)
+    out["red"] = {}
     for ip in ips:
-        n = _dns_inverso(ip)
-        out["dns"][ip] = n
-        if n:
-            nombres.add(n.split(".")[0].lower())
+        if ip in mapa:
+            out["red"][ip] = mapa[ip]
+            nombres.add(mapa[ip]["n"].lower())
+        else:
+            n = _dns_inverso(ip)
+            out["dns"][ip] = n
+            if n:
+                nombres.add(n.split(".")[0].lower())
     if t == "dominio":
         return out
     eq = next((x for x in ad.get("equipos") or [] if x["nombre"].lower() in nombres), None)
     if eq:
         out["ad"] = {"tipo": "equipo", "nombre": eq["nombre"], "so": eq.get("so"), "version": eq.get("version"), "ultimo": eq.get("ultimo"),
-                     "creado": eq.get("creado"), "habilitada": not ((eq.get("uac") or 0) & UAC_DESHABILITADA), "dc": bool(eq.get("dc"))}
+                     "creado": eq.get("creado"), "habilitada": not ((eq.get("uac") or 0) & UAC_DESHABILITADA), "dc": bool(eq.get("dc")),
+                     "desc": eq.get("desc") or "", "resp": eq.get("resp") or "", "ubic": eq.get("ubic") or ""}
+        if eq.get("resp"):
+            u = next((x for x in ad.get("usuarios") or [] if x["sam"].lower() == eq["resp"].lower()), None)
+            if u:
+                out["ad"]["resp_nombre"] = u.get("nombre") or ""
     out["bitdefender"] = [b for b in bd if b["nombre"].lower() in nombres or b["fqdn"].split(".")[0].lower() in nombres or (b["ip"] and b["ip"] in ips)][:5]
     fu = srv.cfg.get("fuentes") or {}
     vistos = set()
@@ -1257,6 +1453,10 @@ def crear_manejador(srv, origenes):
                     return self._json(400, {"error": "tipo de entidad desconocido"}, o)
                 alias = [a for a in (q.get("alias") or [""])[0].split(",") if a][:8]
                 return self._json(200, ficha_entidad(srv, t, (q.get("v") or [""])[0][:256], alias), o)
+            if partes == ["nombres"]:
+                return self._json(200, {"leido": srv.fichas.get("dhcp_leido"), "ips": mapa_nombres(srv)}, o)
+            if partes == ["buscar"]:
+                return self._json(200, {"resultados": buscar_directorio(srv, (q.get("q") or [""])[0][:80])}, o)
             if partes == ["vigilancia"]:
                 return self._json(200, {"carpetas": [], "archivos": []}, o)
             if len(partes) == 3 and partes[0] == "vt" and partes[1] in RUTAS_VT:

@@ -42,6 +42,12 @@
   <button data-tab="postura">Postura <span class="n" id="nPos">–</span></button>
   <button data-tab="vt">VirusTotal <span class="n" id="nVT">0</span></button>
   <button data-tab="eventos">Eventos <span class="n" id="nEv">0</span></button>
+  <div class="buscador" role="search">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M20 20l-4-4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+    <input id="qG" type="search" placeholder="Buscar cuenta, equipo, IP, incidente…" autocomplete="off" spellcheck="false" aria-label="Buscar en todo SAURON" aria-controls="qRes">
+    <kbd>Ctrl K</kbd>
+    <div class="q-res oculto" id="qRes" role="listbox"></div>
+  </div>
 </nav>
 <main>
   <section id="t-vivo" class="oculto"></section>
@@ -52,6 +58,9 @@
   <section id="t-vt" class="oculto"></section>
   <section id="t-eventos" class="oculto"></section>
 </main>
+
+<div class="fg-velo oculto" id="fgVelo"></div>
+<aside class="fichaG oculto" id="fichaG" tabindex="-1" aria-label="Ficha de la entidad"><div class="paso ficha" id="fgIn"></div></aside>
 
 <button class="novedades oculto" id="novedades">↻ Hay datos nuevos · actualizar esta vista</button>
 <div class="tour oculto" id="tour" role="dialog" aria-live="polite">

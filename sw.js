@@ -1,6 +1,6 @@
 // SAURON — service worker mínimo: permite instalar la consola como aplicación y abrirla sin red.
 // Red primero (siempre la versión más nueva); la caché solo se usa si no hay conexión. La API nunca se guarda.
-const CACHE = "sauron-v2";
+const CACHE = "sauron-v3";
 const BASE = ["./", "./index.html", "./manifest.webmanifest", "./img/icono-192.png", "./img/icono-512.png"];
 self.addEventListener("install", (e) => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then((c) => c.addAll(BASE)).catch(() => {})); });
 self.addEventListener("activate", (e) => e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())));

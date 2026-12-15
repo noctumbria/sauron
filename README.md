@@ -36,9 +36,9 @@ También puedes usar `SAURON.cmd`: levanta el colector, si no está corriendo, y
 
 | Fuente | Cómo | Qué entrega |
 |---|---|---|
-| FortiGate | API REST cada 20 s | Eventos de VPN y accesos administrativos, DNS y web bloqueados, tráfico denegado, subidas grandes, IPS, antivirus |
+| FortiGate | API REST cada 20 s | Eventos de VPN y accesos administrativos, DNS y web bloqueados, tráfico denegado, subidas grandes, IPS, antivirus. Cada 2 min, las concesiones DHCP (qué equipo tiene cada IP; `"dhcp": false` lo apaga) |
 | Controladores de dominio | WinRM cada 30 s | 4624/4625, fallas NTLM (4776), altas en grupos, cuentas creadas o rehabilitadas, tareas y servicios nuevos, borrado del registro, cambios de auditoría |
-| Active Directory | LDAP cada 10 min | Inventario, grupos privilegiados (con anidamiento), postura y **cambios** entre lecturas (cuentas nuevas, altas en grupos privilegiados) |
+| Active Directory | LDAP cada 10 min | Inventario (cuentas con cargo y departamento; equipos con descripción y «Administrado por»), la zona DNS del dominio, grupos privilegiados (con anidamiento), postura y **cambios** entre lecturas (cuentas nuevas, altas en grupos privilegiados) |
 | Linux | SSH + journalctl cada 30 s | sshd, sudo, su, useradd y usermod. Filtra el rastro del propio colector |
 | Bitdefender GravityZone | API cada 2 min | Amenazas en cuarentena, equipos sin agente y sistemas operativos |
 | Entra ID | Graph cada 10 min | Roles administrativos, cuentas, invitados y cambios. Los inicios de sesión exigen licencia Entra ID P1 |
@@ -58,6 +58,10 @@ También puedes usar `SAURON.cmd`: levanta el colector, si no está corriendo, y
   - beaconing;
   - dominios maliciosos y evasión del filtro web.
 - **Indicadores de compromiso, reputación en VirusTotal, alertas de las fuentes y reglas propias.**
+
+**Nombre de cada equipo:** el servicio cruza las concesiones DHCP del FortiGate, la zona DNS del AD, los servidores Linux vigilados y, al final, la IP que reporta Bitdefender (puede ser la de la casa del usuario). Con eso cada IP interna se muestra como su PC en el grafo, en los incidentes y en los eventos, y la ficha de una cuenta trae su equipo asignado: «Administrado por», la cuenta en la descripción o en el nombre del equipo (JPEREZ-NB). La asignación por DHCP es la de ahora: si una IP cambió de dueño dentro de la ventana, los eventos antiguos quedan con el nombre actual.
+
+**Buscador (Ctrl+K o /):** busca a la vez en cuentas, equipos, IPs, dominios, incidentes, hallazgos de postura y eventos y, con el servicio en vivo, en el AD (nombre, cargo, departamento, correo), el DHCP, Entra ID y Bitdefender. Cada resultado abre una ficha lateral con todo lo que se sabe de esa entidad; los afectados de la Postura y los equipos de una cuenta también la abren con un clic.
 
 **Investigación en el grafo:** un clic en cualquier nodo abre su ficha completa: qué detecciones lo tocan, con quién se relacionó, su actividad en toda la ventana, la evidencia, otros incidentes donde aparece y, con el servicio en vivo, su ficha del AD (estado, último inicio, contraseña, grupos privilegiados), Entra ID (roles) y Bitdefender (agente, política). Un clic en una flecha muestra qué pasó entre esas dos entidades.
 

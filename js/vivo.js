@@ -8,9 +8,9 @@
   const NOMBRES = { fortigate: "FortiGate", dc: "Controladores de dominio", ad: "Active Directory", linux: "Servidores Linux",
     bitdefender: "Bitdefender", entra: "Entra ID", syslog: "Syslog" };
   const vivo = (V.vivo = {
-    url: "", conectado: false, estado: null, seq: 0, inventario: null, error: "", activo: false,
+    url: "", conectado: false, estado: null, seq: 0, inventario: null, nombres: null, error: "", activo: false,
     ultimoSondeo: 0, ultimosRegistros: 0, NOMBRES,
-    onEventos: () => {}, onEstado: () => {}, onInventario: () => {},
+    onEventos: () => {}, onEstado: () => {}, onInventario: () => {}, onNombres: () => {},
   });
 
   function urlBase(cfg) {
@@ -89,6 +89,18 @@
     try { vivo.estado = await pedir("/api/estado", 5000); vivo.conectado = true; } catch (e) { vivo.conectado = false; }
     vivo.onEstado();
     try { vivo.inventario = await pedir("/api/inventario", 15000); vivo.onInventario(); } catch (e) { /* sin inventario aún */ }
+    try { // IP -> nombre del equipo (DHCP del FortiGate, DNS del AD, Linux, Bitdefender)
+      const j = await pedir("/api/nombres", 10000);
+      const antes = JSON.stringify(vivo.nombres || {}), ahora = JSON.stringify(j.ips || {});
+      vivo.nombres = j.ips || {};
+      if (antes !== ahora) vivo.onNombres();
+    } catch (e) { /* servicio antiguo o sin datos */ }
+  }
+  /** Búsqueda en el directorio (AD, Entra ID, Bitdefender, IPs con nombre) del servicio. */
+  async function buscar(q, senal) {
+    const r = await fetch(`${vivo.url}/api/buscar?q=${encodeURIComponent(q)}`, { cache: "no-store", signal: senal });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    return (await r.json()).resultados || [];
   }
   function iniciar() {
     vivo.activo = true;
@@ -101,5 +113,5 @@
   /** Vuelve a pedir todo el búfer del servicio (al volver de la demo). */
   function reiniciar() { vivo.seq = 0; iniciar(); }
 
-  Object.assign(vivo, { conectar, iniciar, detener, reiniciar, procesar });
+  Object.assign(vivo, { conectar, iniciar, detener, reiniciar, procesar, buscar });
 })(typeof window !== "undefined" ? window : globalThis);

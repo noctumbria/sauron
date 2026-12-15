@@ -219,8 +219,12 @@
       if (inc.p0 && n.k === inc.p0.k) el("circle", { r: R + 3, class: "halo" }, g0);
       el("circle", { r: R, class: "base", fill: "#140b0d", stroke: col }, g0);
       el("path", { d: ICONOS[claveIcono(n, cfg)], transform: "translate(-8.5,-8.5) scale(0.71)", fill: "none", stroke: col, "stroke-width": 2.1, "stroke-linecap": "round", "stroke-linejoin": "round" }, g0);
-      el("text", { class: "lb", y: R + 14 }, g0).textContent = n.t === "hash" ? n.v.slice(0, 10) + "…" : corta(n.v, 24);
-      if (n.alias && n.alias.length) el("text", { class: "al", y: R + 27 }, g0).textContent = corta(n.alias.join(", "), 30);
+      // Privacidad (◐) y nombre del equipo que tiene la IP (DHCP, DNS del AD…), si se conoce
+      const mk = (x) => (V.enmascarar ? V.enmascarar(x) : x);
+      const nom = V.etiquetaNodo ? V.etiquetaNodo(n) : null;
+      const sub = [...(nom && n.t === "ip" ? [n.v] : []), ...(n.alias || [])];
+      el("text", { class: "lb", y: R + 14 }, g0).textContent = n.t === "hash" ? n.v.slice(0, 10) + "…" : corta(mk(nom || n.v), 24);
+      if (sub.length) el("text", { class: "al", y: R + 27 }, g0).textContent = corta(mk(sub.join(", ")), 30);
       const badge = inc.p0 && n.k === inc.p0.k ? ["P0", css("--s4")] : inc.origen && n.k === inc.origen.k ? ["ORIGEN", "#9d1d2b"] : null;
       if (badge) {
         const b = el("g", { class: "badge", transform: `translate(0,${-R - 12})` }, g0);
@@ -228,10 +232,10 @@
         el("rect", { x: -w / 2, y: -8, width: w, height: 16, fill: badge[1] }, b);
         el("text", {}, b).textContent = badge[0];
       }
-      el("title", {}, g0).textContent = `${V.ETQ_TIPO[n.t]}: ${n.v}${n.alias && n.alias.length ? " (" + n.alias.join(", ") + ")" : ""}\nPrimera aparición: ${V.fmtHora(n.primera)}\nRoles: ${n.roles.join(", ")}\n(clic para ver toda su información · arrastra para moverlo)`;
+      el("title", {}, g0).textContent = `${V.ETQ_TIPO[n.t]}: ${mk(nom && n.t === "host" ? nom : n.v)}${nom && n.t === "ip" ? " · equipo " + mk(nom) : ""}${n.alias && n.alias.length ? " (" + mk(n.alias.join(", ")) + ")" : ""}\nPrimera aparición: ${V.fmtHora(n.primera)}\nRoles: ${n.roles.join(", ")}\n(clic para ver toda su información · arrastra para moverlo)`;
       g0.setAttribute("tabindex", "0");
       g0.setAttribute("role", "button");
-      g0.setAttribute("aria-label", `${V.ETQ_TIPO[n.t]} ${n.v}: ver ficha`);
+      g0.setAttribute("aria-label", `${V.ETQ_TIPO[n.t]} ${mk(nom || n.v)}: ver ficha`);
       n.el = g0;
       // arrastrar; si casi no se movió, es un clic y abre la ficha
       g0.addEventListener("pointerdown", (ev) => {
