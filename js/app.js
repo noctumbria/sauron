@@ -1508,6 +1508,26 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
     const np = $("#nPos");
     np.textContent = hall.length ? hall.length : "–";
     np.classList.toggle("alerta", hall.some((h) => h.sev >= 3));
+    pintarModo();
+  }
+  /** Franja bajo las pestañas: deja claro si lo que se ve es real, ficticio o cargado a mano. */
+  function pintarModo() {
+    const bd = $("#modoBanda");
+    if (!bd) return;
+    const vv = V.vivo;
+    const dom = (((vv.inventario || {}).ad || {}).resumen || {}).dominio;
+    const fu = vv.estado ? vv.estado.fuentes : [];
+    const n = fu.length, ok = fu.filter((f) => f.estado === "ok").length, ini = fu.filter((f) => f.estado === "iniciando").length, mal = fu.filter((f) => f.estado === "error");
+    const volver = vv.conectado || est.modoPrevio === "vivo" ? ` <button class="btn peq" data-modo="vivo">Volver a los datos reales</button>` : "";
+    let cls, html;
+    if (!vv.intentado && est.modo !== "demo") { cls = "archivos"; html = `<i></i><b>Conectando con el servicio SAURON…</b>`; }
+    else if (est.modo === "demo") { cls = "demo"; html = `<i></i><b>DEMOSTRACIÓN · DATOS FICTICIOS.</b> Ataque simulado a una empresa de ejemplo: nada de esto ocurrió en ${esc(dom || "tu red")}.${volver}`; }
+    else if (est.modo === "archivos" && est.archivos.length) { cls = "archivos"; html = `<i></i><b>ARCHIVOS CARGADOS A MANO (${est.archivos.length}).</b> Es un análisis de esos archivos, no el monitoreo en vivo.${volver}`; }
+    else if (est.modo === "vivo" && vv.conectado) { cls = "real"; html = `<i></i><b>DATOS REALES EN VIVO</b> · ${dom ? esc(dom) + " · " : ""}${ok}/${n} fuentes al día${ini ? ` (${ini} arrancando)` : ""}${mal.length ? ` · <span class="ojo">con error: ${esc(mal.map((f) => f.nombre).join(", "))}</span>` : ""} · último dato ${vv.ultimoSondeo ? hace(vv.ultimoSondeo) : "—"} · ventana de ${ventanaVivo()} h · servicio ${esc((vv.estado || {}).equipo || "")} ${esc((vv.estado || {}).version ? "v" + vv.estado.version : "")} · solo lectura${est.archivos.some((x) => !x.vivo) ? ` · <span class="ojo">además hay ${est.archivos.filter((x) => !x.vivo).length} archivo(s) cargados a mano mezclados</span>` : ""}`; }
+    else if (est.modo === "vivo") { cls = "caido"; html = `<i></i><b>SIN CONEXIÓN CON EL SERVICIO.</b> Lo que ves son los últimos datos reales recibidos; reintentando cada pocos segundos.`; }
+    else { cls = "publica"; html = `<i></i><b>VERSIÓN DE DEMOSTRACIÓN SIN DATOS REALES.</b> Los datos reales solo aparecen en la app SAURON instalada, con su servicio corriendo en el equipo. Aquí puedes ver la demo o cargar registros a mano.`; }
+    bd.className = "modo-banda " + cls;
+    bd.innerHTML = html;
   }
   function renderVivo() {
     const s = $("#t-vivo"), vv = V.vivo;
@@ -1739,6 +1759,8 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
       }, 250);
     });
     $("#bAjustes").onclick = abrirAjustes;
+    $("#modoBanda").addEventListener("click", (e) => { if (e.target.closest("[data-modo=vivo]")) volverVivo(); });
+    setInterval(pintarModo, 5000);
     // buscador global y fichas
     const qG = $("#qG");
     qG.addEventListener("input", alEscribir);

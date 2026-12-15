@@ -30,6 +30,7 @@
   /** Intenta conectar. Devuelve true si el servicio responde. */
   async function conectar(cfg) {
     vivo.url = urlBase(cfg);
+    vivo.intentando = true;
     try {
       const j = await pedir("/api/estado", 3000);
       if (!j || !j.ok || !Array.isArray(j.fuentes)) throw new Error("respuesta inesperada");
@@ -38,6 +39,7 @@
       vivo.conectado = false;
       vivo.error = "No se encontró el servicio SAURON en este equipo.";
     }
+    vivo.intentando = false; vivo.intentado = true;
     vivo.onEstado();
     return vivo.conectado;
   }

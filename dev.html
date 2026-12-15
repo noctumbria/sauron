@@ -30,7 +30,7 @@
   <input type="file" id="archivo" multiple hidden>
   <button class="btn pri" id="bCargar">＋ Cargar evidencia</button>
   <button class="btn acento" id="bPresentar" title="Recorrido guiado con el escenario de demostración y, si el servicio está conectado, la red en vivo">◉ Presentación guiada</button>
-  <button class="btn" id="bDemo">▶ Demo</button>
+  <button class="btn" id="bDemo" title="Carga un ataque SIMULADO con datos ficticios (no son datos de tu red)">▶ Demo</button>
   <button class="btn" id="bPriv" title="Oculta nombres de cuentas y correos para proyectar en pantalla">◐ Privacidad</button>
   <button class="btn" id="bAjustes">⚙ Ajustes</button>
 </header>
@@ -50,6 +50,7 @@
     <div class="q-res oculto" id="qRes" role="listbox"></div>
   </div>
 </nav>
+<div class="modo-banda" id="modoBanda" role="status" aria-live="polite"></div>
 <main>
   <section id="t-vivo" class="oculto"></section>
   <section id="t-evidencias"></section>

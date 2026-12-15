@@ -395,7 +395,7 @@ $ids = @(4624,4625,4648,4720,4722,4724,4725,4726,4728,4729,4732,4733,4740,4756,4
 $cond = ($ids | ForEach-Object { "EventID=$_" }) -join ' or '
 $ult = __ULTIMO__
 if ($ult -gt 0) { $x = "*[System[($cond) and EventRecordID > $ult]]" } else { $x = "*[System[($cond) and TimeCreated[timediff(@SystemTime) <= __MS__]]]" }
-$ev = @(Get-WinEvent -LogName Security -FilterXPath $x -MaxEvents __MAX__ | Sort-Object RecordId)
+$ev = @(Get-WinEvent -LogName Security -FilterXPath $x -MaxEvents __MAX__ -Oldest | Sort-Object RecordId)  # del más antiguo al más nuevo: no se salta nada
 $sys = @()
 $ultS = __ULTIMO_SYS__
 if ($ultS -gt 0) { $xs = "*[System[(EventID=7045 or EventID=104) and EventRecordID > $ultS]]" } else { $xs = "*[System[(EventID=7045 or EventID=104) and TimeCreated[timediff(@SystemTime) <= __MS__]]]" }
@@ -415,7 +415,7 @@ $fil = foreach ($e in @($ev + $sys)) {
     GroupName = $grupo; MemberName = $miembro; ServiceName = $d['ServiceName']; ImagePath = $(if ($d['ImagePath']) { $d['ImagePath'] } else { $d['ServiceFileName'] })
     TaskName = $d['TaskName']; Status = $(if ($d['Status']) { $d['Status'] } else { $d['FailureReason'] }) }
 }
-@{ eventos = @($fil); ultimo = $(if ($ev.Count) { $ev[-1].RecordId } else { $ult }); ultimo_sys = $(if ($sys.Count) { $sys[-1].RecordId } else { $ultS }) } | ConvertTo-Json -Depth 4 -Compress
+@{ eventos = @($fil); leidos = $ev.Count; ultimo = $(if ($ev.Count) { $ev[-1].RecordId } else { $ult }); ultimo_sys = $(if ($sys.Count) { $sys[-1].RecordId } else { $ultS }) } | ConvertTo-Json -Depth 4 -Compress
 """
 
 
@@ -427,12 +427,25 @@ class Controladores(Fuente):
         self.usuario = self.srv.secretos.obtener(self.cfg["usuario"])
         self.clave = self.srv.secretos.obtener(self.cfg["clave"])
         self.marca = {ip: {"sec": 0, "sys": 0} for ip in self.cfg["servidores"]}
+        # Hasta dónde se leyó cada DC: al reiniciar solo se lee lo que pasó mientras el servicio estuvo apagado
+        self.archivo_marcas = os.path.join(CASA, "estado", "dc_marcas.json")
+        try:
+            with open(self.archivo_marcas, encoding="utf-8") as fh:
+                g = json.load(fh)
+            if ahora() - g.get("t", 0) < float(self.cfg.get("historia_min", 60)) * 60:
+                for ip, m in (g.get("marcas") or {}).items():
+                    if ip in self.marca:
+                        self.marca[ip] = {"sec": int(m.get("sec") or 0), "sys": int(m.get("sys") or 0)}
+        except (OSError, ValueError):
+            pass
         self.sesiones = {}
+        self.cada_base = self.cada
         self.estado["detalle"] = "WinRM · eventos de seguridad de " + ", ".join(self.cfg["servidores"])
 
     def ciclo(self):
         import winrm
-        todos, errores = [], []
+        todos, errores, atrasado = [], [], False
+        maximo = int(self.cfg.get("max_por_ciclo", 4000))
         for ip in self.cfg["servidores"]:
             try:
                 if ip not in self.sesiones:
@@ -440,7 +453,7 @@ class Controladores(Fuente):
                                                       read_timeout_sec=120, operation_timeout_sec=100)
                 m = self.marca[ip]
                 ps = (PS_EVENTOS.replace("__ULTIMO__", str(m["sec"])).replace("__ULTIMO_SYS__", str(m["sys"]))
-                      .replace("__MS__", str(int(self.cfg.get("historia_min", 60)) * 60000)).replace("__MAX__", str(self.cfg.get("max_por_ciclo", 4000))))
+                      .replace("__MS__", str(int(self.cfg.get("historia_min", 60)) * 60000)).replace("__MAX__", str(maximo)))
                 r = self.sesiones[ip].run_ps(ps)
                 if r.status_code != 0 and not r.std_out:
                     raise RuntimeError(r.std_err.decode("utf-8", "replace")[:200])
@@ -450,6 +463,7 @@ class Controladores(Fuente):
                     evs = [evs]
                 m["sec"] = int(j.get("ultimo") or m["sec"])
                 m["sys"] = int(j.get("ultimo_sys") or m["sys"])
+                atrasado = atrasado or int(j.get("leidos") or 0) >= maximo
                 todos.extend(evs)
             except Exception as e:
                 self.sesiones.pop(ip, None)
@@ -458,6 +472,15 @@ class Controladores(Fuente):
                     self.detener.set()
                     msg = "credenciales rechazadas; se detiene esta fuente para no bloquear la cuenta"
                 errores.append(f"{ip}: {msg[:160]}")
+        try:
+            os.makedirs(os.path.dirname(self.archivo_marcas), exist_ok=True)
+            with open(self.archivo_marcas, "w", encoding="utf-8") as fh:
+                json.dump({"t": ahora(), "marcas": self.marca}, fh)
+        except OSError:
+            pass
+        # si quedó atraso (al arrancar o tras una ráfaga), el próximo ciclo va de inmediato hasta ponerse al día
+        self.cada = 2 if atrasado else self.cada_base
+        self.estado["detalle"] = "WinRM · eventos de seguridad de " + ", ".join(self.cfg["servidores"]) + (" · poniéndose al día" if atrasado else "")
         if errores:
             self.estado["error"] = "; ".join(errores)
             if not todos and len(errores) == len(self.cfg["servidores"]):

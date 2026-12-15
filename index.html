@@ -486,6 +486,22 @@ nav.tabs button.on { border-bottom-color: var(--accent); }
 .seg button.on { background: rgba(214, 48, 63, .2); color: var(--text); }
 @media (max-width: 1200px) { .anci-cuerpo { grid-template-columns: 1fr; } }
 
+/* ---------- franja de modo: real / demostración / archivos ---------- */
+.modo-banda { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 7px 22px; font-size: 12.5px; border-bottom: 1px solid var(--line); }
+.modo-banda:empty { display: none; }
+.modo-banda i { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.modo-banda .btn { margin-left: 6px; }
+.modo-banda.real { background: #0f1a14; color: #bfe3cc; border-bottom-color: #1f3d2b; }
+.modo-banda.real i { background: #3ddc84; box-shadow: 0 0 0 3px rgba(61, 220, 132, .18); }
+.modo-banda.real b { color: #e6fff0; letter-spacing: .04em; }
+.modo-banda.demo, .modo-banda.publica { background: #2a1d07; color: #ffd98f; border-bottom-color: #5a3d0c; font-size: 13.5px; }
+.modo-banda.demo i, .modo-banda.publica i { background: #ffb020; }
+.modo-banda.demo b, .modo-banda.publica b { color: #fff0c9; letter-spacing: .04em; }
+.modo-banda.archivos { background: #121a26; color: #c4d5ea; border-bottom-color: #26364d; }
+.modo-banda.archivos i { background: #8fb3e0; }
+.modo-banda.caido { background: #2a0c10; color: #ffb3bb; }
+.modo-banda.caido i { background: var(--s4); }
+
 </style>
 </head>
 <body>
@@ -506,7 +522,7 @@ nav.tabs button.on { border-bottom-color: var(--accent); }
   <input type="file" id="archivo" multiple hidden>
   <button class="btn pri" id="bCargar">＋ Cargar evidencia</button>
   <button class="btn acento" id="bPresentar" title="Recorrido guiado con el escenario de demostración y, si el servicio está conectado, la red en vivo">◉ Presentación guiada</button>
-  <button class="btn" id="bDemo">▶ Demo</button>
+  <button class="btn" id="bDemo" title="Carga un ataque SIMULADO con datos ficticios (no son datos de tu red)">▶ Demo</button>
   <button class="btn" id="bPriv" title="Oculta nombres de cuentas y correos para proyectar en pantalla">◐ Privacidad</button>
   <button class="btn" id="bAjustes">⚙ Ajustes</button>
 </header>
@@ -526,6 +542,7 @@ nav.tabs button.on { border-bottom-color: var(--accent); }
     <div class="q-res oculto" id="qRes" role="listbox"></div>
   </div>
 </nav>
+<div class="modo-banda" id="modoBanda" role="status" aria-live="polite"></div>
 <main>
   <section id="t-vivo" class="oculto"></section>
   <section id="t-evidencias"></section>
@@ -2682,6 +2699,7 @@ nav.tabs button.on { border-bottom-color: var(--accent); }
   /** Intenta conectar. Devuelve true si el servicio responde. */
   async function conectar(cfg) {
     vivo.url = urlBase(cfg);
+    vivo.intentando = true;
     try {
       const j = await pedir("/api/estado", 3000);
       if (!j || !j.ok || !Array.isArray(j.fuentes)) throw new Error("respuesta inesperada");
@@ -2690,6 +2708,7 @@ nav.tabs button.on { border-bottom-color: var(--accent); }
       vivo.conectado = false;
       vivo.error = "No se encontró el servicio SAURON en este equipo.";
     }
+    vivo.intentando = false; vivo.intentado = true;
     vivo.onEstado();
     return vivo.conectado;
   }
@@ -4285,6 +4304,26 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
     const np = $("#nPos");
     np.textContent = hall.length ? hall.length : "–";
     np.classList.toggle("alerta", hall.some((h) => h.sev >= 3));
+    pintarModo();
+  }
+  /** Franja bajo las pestañas: deja claro si lo que se ve es real, ficticio o cargado a mano. */
+  function pintarModo() {
+    const bd = $("#modoBanda");
+    if (!bd) return;
+    const vv = V.vivo;
+    const dom = (((vv.inventario || {}).ad || {}).resumen || {}).dominio;
+    const fu = vv.estado ? vv.estado.fuentes : [];
+    const n = fu.length, ok = fu.filter((f) => f.estado === "ok").length, ini = fu.filter((f) => f.estado === "iniciando").length, mal = fu.filter((f) => f.estado === "error");
+    const volver = vv.conectado || est.modoPrevio === "vivo" ? ` <button class="btn peq" data-modo="vivo">Volver a los datos reales</button>` : "";
+    let cls, html;
+    if (!vv.intentado && est.modo !== "demo") { cls = "archivos"; html = `<i></i><b>Conectando con el servicio SAURON…</b>`; }
+    else if (est.modo === "demo") { cls = "demo"; html = `<i></i><b>DEMOSTRACIÓN · DATOS FICTICIOS.</b> Ataque simulado a una empresa de ejemplo: nada de esto ocurrió en ${esc(dom || "tu red")}.${volver}`; }
+    else if (est.modo === "archivos" && est.archivos.length) { cls = "archivos"; html = `<i></i><b>ARCHIVOS CARGADOS A MANO (${est.archivos.length}).</b> Es un análisis de esos archivos, no el monitoreo en vivo.${volver}`; }
+    else if (est.modo === "vivo" && vv.conectado) { cls = "real"; html = `<i></i><b>DATOS REALES EN VIVO</b> · ${dom ? esc(dom) + " · " : ""}${ok}/${n} fuentes al día${ini ? ` (${ini} arrancando)` : ""}${mal.length ? ` · <span class="ojo">con error: ${esc(mal.map((f) => f.nombre).join(", "))}</span>` : ""} · último dato ${vv.ultimoSondeo ? hace(vv.ultimoSondeo) : "—"} · ventana de ${ventanaVivo()} h · servicio ${esc((vv.estado || {}).equipo || "")} ${esc((vv.estado || {}).version ? "v" + vv.estado.version : "")} · solo lectura${est.archivos.some((x) => !x.vivo) ? ` · <span class="ojo">además hay ${est.archivos.filter((x) => !x.vivo).length} archivo(s) cargados a mano mezclados</span>` : ""}`; }
+    else if (est.modo === "vivo") { cls = "caido"; html = `<i></i><b>SIN CONEXIÓN CON EL SERVICIO.</b> Lo que ves son los últimos datos reales recibidos; reintentando cada pocos segundos.`; }
+    else { cls = "publica"; html = `<i></i><b>VERSIÓN DE DEMOSTRACIÓN SIN DATOS REALES.</b> Los datos reales solo aparecen en la app SAURON instalada, con su servicio corriendo en el equipo. Aquí puedes ver la demo o cargar registros a mano.`; }
+    bd.className = "modo-banda " + cls;
+    bd.innerHTML = html;
   }
   function renderVivo() {
     const s = $("#t-vivo"), vv = V.vivo;
@@ -4516,6 +4555,8 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
       }, 250);
     });
     $("#bAjustes").onclick = abrirAjustes;
+    $("#modoBanda").addEventListener("click", (e) => { if (e.target.closest("[data-modo=vivo]")) volverVivo(); });
+    setInterval(pintarModo, 5000);
     // buscador global y fichas
     const qG = $("#qG");
     qG.addEventListener("input", alEscribir);
