@@ -95,7 +95,7 @@ MARCAS = [
     (r"bitdefender", "Bitdefender"), (r"fortinet|fortiguard", "Fortinet"), (r"\bsap\b|sapenlanube|hana", "SAP"),
     (r"digitalocean", "DigitalOcean"), (r"ovh", "OVH"), (r"hetzner", "Hetzner"), (r"linode|akamai connected", "Linode (Akamai)"),
     (r"huawei", "Huawei Cloud"), (r"alibaba|aliyun", "Alibaba Cloud"), (r"oracle", "Oracle Cloud"), (r"github", "GitHub"),
-    (r"entel", "Entel"), (r"movistar|telefonica", "Movistar"), (r"claro|telmex", "Claro"), (r"\bvtr\b", "VTR"), (r"\bgtd\b", "GTD"),
+    (r"scaleway|online s\.a\.s|poneytelecom", "Scaleway"), (r"entel", "Entel"), (r"movistar|telefonica", "Movistar"), (r"claro|telmex", "Claro"), (r"\bvtr\b", "VTR"), (r"\bgtd\b", "GTD"),
 ]
 GRANDES = {"Microsoft", "Google", "YouTube (Google)", "Amazon AWS", "Akamai (CDN)", "Cloudflare", "Fastly (CDN)", "Meta (Facebook)",
            "Instagram (Meta)", "WhatsApp (Meta)", "Apple", "TikTok", "OpenAI (ChatGPT)", "Netflix", "Oracle Cloud", "Huawei Cloud", "Alibaba Cloud"}
@@ -609,6 +609,8 @@ AGENTES = {
                           "deshacer": "rehabilitar_cuenta"},
 }
 ETQ_ACCION = {"bloquear_ip": "Bloquear IP", "aislar_equipo": "Aislar equipo", "deshabilitar_cuenta": "Deshabilitar cuenta", "revocar_sesiones": "Cerrar sesiones"}
+# Proveedores de internet de Chile: una IP de ellos puede ser un trabajador desde su casa o su celular
+ISP_LOCALES = re.compile(r"claro|entel|movistar|telef[oó]nica|\bvtr\b|\bgtd\b|\bwom\b|mundo pac|telsur|netline|tchile|chile", re.I)
 CUENTAS_INTOCABLES = re.compile(r"^(administrador|administrator|admin|krbtgt|invitado|guest|svc[_.-].*|sql.*|backup.*|.*\$)$", re.I)
 
 
@@ -733,8 +735,10 @@ class Defensa(threading.Thread):
 
     def proponer(self, agente, accion, objetivo, motivo, incidente, certeza, auto, extra=None):
         with self.lock:
-            for r in self.registro:  # una sola acción viva por objetivo
+            for r in self.registro:  # una sola acción viva por objetivo (y un descarte por resguardo no se repite en 24 h)
                 if r["accion"] == accion and r["objetivo"] == objetivo and r["estado"] in ("propuesta", "ejecutada", "simulada") and (not r.get("vence") or r["vence"] > ahora()):
+                    return None
+                if r["accion"] == accion and r["objetivo"] == objetivo and r["estado"] == "descartada" and r["ts"] > ahora() - 86400:
                     return None
             bloqueo = self.protegido(accion, objetivo)
             r = {"id": uuid.uuid4().hex[:12], "ts": ahora(), "agente": agente, "accion": accion, "objetivo": objetivo, "motivo": motivo,
@@ -828,14 +832,22 @@ class Defensa(threading.Thread):
                 if e.get("rol") == "origen" and d.get("detector") in ("credenciales", "accesos", "reconocimiento", "inteligencia", "virustotal"):
                     fuerte = d.get("sev", 1) >= 3 and re.search(r"fuerza bruta|spraying|exitoso tras|éxito tras|escaneo", tit)
                     alta = rep["sev"] >= 3 or en_memoria or (fuerte and not grande)
+                    # solo actúa sin preguntar si sabe quién es el dueño de la red y no es un proveedor chileno
+                    # (salvo que la IP esté en listas de amenazas o en la memoria)
+                    local = bool(info and (info.get("pais") == "CL" or ISP_LOCALES.search(f"{info.get('org', '')} {info.get('servicio', '')}")))
+                    conocida = bool(info and info.get("completo"))
+                    seguro = rep["sev"] >= 3 or en_memoria or (conocida and not local)
                     if alta or d.get("sev", 1) >= 3:
-                        motivo = f"{d.get('titulo')}" + (f" · en listas: {listas}" if listas else "") + (" · ya atacó antes (memoria de amenazas)" if en_memoria else "")
+                        motivo = f"{d.get('titulo')}" + (f" · en listas: {listas}" if listas else "") + (" · ya atacó antes (memoria de amenazas)" if en_memoria else "") \
+                            + (f" · {info.get('servicio')}" if info and info.get("servicio") else "") + (" · proveedor chileno: puede ser alguien de la empresa" if local else "")
                         ag = self.agente_cfg("bloqueo_atacantes")
                         if ag["activo"]:
-                            self.proponer("bloqueo_atacantes", "bloquear_ip", ip, motivo, inc, "alta" if alta else "media", bool(ag["auto"] and alta and not grande))
+                            self.proponer("bloqueo_atacantes", "bloquear_ip", ip, motivo, inc, "alta" if alta else "media", bool(ag["auto"] and alta and not grande and seguro))
                 # saliente: destino malicioso
                 if e.get("rol") in ("objetivo", "rel") and (d.get("detector") in ("virustotal", "inteligencia") or rep["sev"] >= 3):
                     alta = rep["sev"] >= 3 or en_memoria or d.get("detector") == "virustotal"
+                    if info and ISP_LOCALES.search(f"{info.get('org', '')} {info.get('servicio', '')}") and rep["sev"] < 3 and not en_memoria:
+                        alta = False  # destino en un proveedor chileno sin reputación mala: decide una persona
                     ag = self.agente_cfg("corte_c2")
                     if ag["activo"] and (alta or d.get("sev", 1) >= 3):
                         motivo = f"{d.get('titulo')}" + (f" · en listas: {listas}" if listas else "")
