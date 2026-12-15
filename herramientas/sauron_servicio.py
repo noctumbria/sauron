@@ -42,7 +42,10 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from xml.etree import ElementTree as ET
 
-VERSION = "1.0.0"
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import sauron_defensa  # noqa: E402  (inteligencia de IP, avisos, agentes de defensa y aprendizaje)
+
+VERSION = "1.1.0"
 CASA = os.path.join(os.path.expanduser("~"), ".sauron")
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ORIGENES_BASE = ["https://noctumbria.github.io", "null", "http://127.0.0.1", "http://localhost"]
@@ -378,6 +381,10 @@ class FortiGate(Fuente):
                 if k in self.vistos:
                     continue
                 self.vistos[k] = 1
+                try:
+                    self.srv.intel.registrar(o)
+                except Exception:
+                    pass
                 lineas.append(self.kv(o, tipo, sub))
         while len(self.vistos) > 300000:
             self.vistos.popitem(last=False)
@@ -884,7 +891,7 @@ class Bitdefender(Fuente):
             equipos += res.get("items") or []
             if pagina >= res.get("pagesCount", 1):
                 break
-        self.srv.fichas["bitdefender"] = [{"nombre": e.get("name") or "", "fqdn": e.get("fqdn") or "", "ip": e.get("ip") or "", "macs": e.get("macs") or [],
+        self.srv.fichas["bitdefender"] = [{"id": e.get("id") or "", "nombre": e.get("name") or "", "fqdn": e.get("fqdn") or "", "ip": e.get("ip") or "", "macs": e.get("macs") or [],
                                             "so": e.get("operatingSystemVersion") or "", "protegido": bool(e.get("isManaged")), "etiqueta": e.get("label") or "",
                                             "tipo": {1: "equipo", 2: "máquina virtual", 3: "EC2", 4: "VM de Azure"}.get(e.get("machineType"), ""),
                                             "politica": ((e.get("policy") or {}).get("name") or "") if isinstance(e.get("policy"), dict) else "",
@@ -1712,6 +1719,9 @@ class Servicio:
         except Exception as e:
             log(f"VirusTotal desactivado: {e}")
             self.vt = VirusTotal({}, self.secretos)
+        sauron_defensa.log = log
+        self.intel = sauron_defensa.Inteligencia(self)
+        self.defensa = sauron_defensa.Defensa(self)
 
     def estado(self):
         return {"ok": True, "version": VERSION, "equipo": socket.gethostname(), "desde": self.inicio, "seq": self.flujo.seq,
@@ -1747,8 +1757,8 @@ def crear_manejador(srv, origenes):
             if o and o != "*":
                 self.send_header("Access-Control-Allow-Origin", o)
                 self.send_header("Vary", "Origin")
-            self.send_header("Access-Control-Allow-Methods", "GET, OPTIONS")
-            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Sauron-Token")
             self.send_header("Access-Control-Allow-Private-Network", "true")
 
         def _enviar(self, codigo, datos, tipo, o):
@@ -1763,6 +1773,34 @@ def crear_manejador(srv, origenes):
 
         def _json(self, codigo, obj, o):
             self._enviar(codigo, json.dumps(obj, ensure_ascii=False, default=str).encode("utf-8"), "application/json; charset=utf-8", o)
+
+        def do_POST(self):
+            o = self._origen()
+            if not o:
+                return self._json(403, {"error": "origen no permitido"}, None)
+            u = urllib.parse.urlparse(self.path)
+            partes = [x for x in u.path.strip("/").split("/") if x]
+            n = int(self.headers.get("Content-Length") or 0)
+            if n > 20 * 1024 * 1024:
+                return self._json(413, {"error": "demasiado grande"}, o)
+            try:
+                datos = json.loads(self.rfile.read(n) or b"{}")
+            except ValueError:
+                return self._json(400, {"error": "JSON inválido"}, o)
+            del_motor = self.headers.get("X-Sauron-Token") == srv.defensa.token
+            if partes == ["api", "motor"]:
+                if not del_motor:
+                    return self._json(403, {"error": "solo el motor de SAURON"}, o)
+                threading.Thread(target=srv.defensa.recibir, args=(datos,), daemon=True).start()
+                return self._json(200, {"ok": True}, o)
+            # desde la consola: exige un Origin propio (una página ajena no puede falsificarlo) o el token
+            if o == "*" and not del_motor:
+                return self._json(403, {"error": "falta el origen de la consola"}, o)
+            if partes == ["api", "defensa"]:
+                return self._json(200, srv.defensa.operar(datos.get("op"), datos.get("id"), datos), o)
+            if partes == ["api", "aprendizaje"]:
+                return self._json(200, srv.defensa.aprender(datos.get("op"), datos), o)
+            return self._json(404, {"error": "ruta desconocida"}, o)
 
         def do_OPTIONS(self):
             o = self._origen()
@@ -1802,6 +1840,16 @@ def crear_manejador(srv, origenes):
                     return self._json(400, {"error": "tipo de entidad desconocido"}, o)
                 alias = [a for a in (q.get("alias") or [""])[0].split(",") if a][:8]
                 return self._json(200, ficha_entidad(srv, t, (q.get("v") or [""])[0][:256], alias), o)
+            if partes == ["ip"]:  # nombre del servicio y reputación de IPs externas
+                ips = [x for x in (q.get("ips") or [""])[0].split(",") if x][:300]
+                return self._json(200, {ip: srv.intel.ficha(ip) for ip in ips}, o)
+            if partes == ["intel"]:
+                return self._json(200, {"listas": list(srv.intel.listas.values()), "hits": sorted(srv.intel.hits.values(), key=lambda h: -h.get("n", 0))[:300],
+                                        "rdap_pendientes": len(srv.intel.pendientes)}, o)
+            if partes == ["defensa"]:
+                return self._json(200, srv.defensa.estado(), o)
+            if partes == ["motor", "contexto"]:
+                return self._json(200, srv.defensa.contexto_motor(), o)
             if partes == ["nombres"]:
                 return self._json(200, {"leido": srv.fichas.get("dhcp_leido"), "ips": mapa_nombres(srv)}, o)
             if partes == ["buscar"]:
@@ -1849,6 +1897,8 @@ def main():
         return
     for f in srv.fuentes:
         f.start()
+    srv.intel.start()
+    srv.defensa.start()
 
     def guardar_periodico():  # la tarea programada se detiene sin aviso: se guarda cada 2 min
         while True:

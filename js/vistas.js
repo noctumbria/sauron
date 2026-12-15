@@ -224,6 +224,8 @@
       const nom = V.etiquetaNodo ? V.etiquetaNodo(n) : null;
       const sub = [...(nom && n.t === "ip" ? [n.v] : []), ...(n.alias || [])];
       el("text", { class: "lb", y: R + 14 }, g0).textContent = n.t === "hash" ? n.v.slice(0, 10) + "…" : corta(mk(nom || n.v), 24);
+      const rp = n.t === "ip" && V.ipInfo ? V.ipInfo[n.v] : null;
+      if (rp && rp.sev >= 2) el("text", { class: "al " + (rp.sev >= 3 ? "malo" : "dudoso"), y: R + (sub.length ? 40 : 27) }, g0).textContent = `⚠ ${rp.veredicto}`;
       if (sub.length) el("text", { class: "al", y: R + 27 }, g0).textContent = corta(mk(sub.join(", ")), 30);
       const badge = inc.p0 && n.k === inc.p0.k ? ["P0", css("--s4")] : inc.origen && n.k === inc.origen.k ? ["ORIGEN", "#9d1d2b"] : null;
       if (badge) {
@@ -232,7 +234,7 @@
         el("rect", { x: -w / 2, y: -8, width: w, height: 16, fill: badge[1] }, b);
         el("text", {}, b).textContent = badge[0];
       }
-      el("title", {}, g0).textContent = `${V.ETQ_TIPO[n.t]}: ${mk(nom && n.t === "host" ? nom : n.v)}${nom && n.t === "ip" ? " · equipo " + mk(nom) : ""}${n.alias && n.alias.length ? " (" + mk(n.alias.join(", ")) + ")" : ""}\nPrimera aparición: ${V.fmtHora(n.primera)}\nRoles: ${n.roles.join(", ")}\n(clic para ver toda su información · arrastra para moverlo)`;
+      el("title", {}, g0).textContent = `${V.ETQ_TIPO[n.t]}: ${mk(nom && n.t === "host" ? nom : n.v)}${nom && n.t === "ip" ? (n.interno ? " · equipo " : " · ") + mk(nom) : ""}${n.alias && n.alias.length ? " (" + mk(n.alias.join(", ")) + ")" : ""}\nPrimera aparición: ${V.fmtHora(n.primera)}\nRoles: ${n.roles.join(", ")}\n(clic para ver toda su información · arrastra para moverlo)`;
       g0.setAttribute("tabindex", "0");
       g0.setAttribute("role", "button");
       g0.setAttribute("aria-label", `${V.ETQ_TIPO[n.t]} ${mk(nom || n.v)}: ver ficha`);

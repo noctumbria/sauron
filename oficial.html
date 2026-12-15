@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'self' http://127.0.0.1:* http://localhost:*; font-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'self'; manifest-src 'self'; form-action 'none'; base-uri 'none'">
-<script>window.SAURON_EDICION = "oficial"; window.SAURON_VERSION = "1.0.0";</script>
+<script>window.SAURON_EDICION = "oficial"; window.SAURON_VERSION = "1.1.0";</script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SAURON OFICIAL · Centro de Operaciones de Seguridad</title>
 <meta name="description" content="SAURON convierte miles de líneas de registros (firewall, dominio, Microsoft 365, antivirus, Linux) en incidentes con su historia de ataque. Corre en el navegador, sin red.">
@@ -513,6 +513,25 @@ nav.tabs button.on { border-bottom-color: var(--accent); }
 .ed-beta header.top { border-top: 3px solid #e8a92e; }
 .ed-beta .marca svg path { stroke: #ffcf6b; }
 
+/* ---------- defensa e inteligencia ---------- */
+.nodo text.al.malo { fill: #ff6b78; font-weight: 700; }
+.nodo text.al.dudoso { fill: #e8b04a; }
+.def-cab { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; padding: 16px 20px; }
+.def-modo { font: 700 13px/1 var(--sans); letter-spacing: .08em; padding: 8px 12px; border-radius: 8px; }
+.def-modo.sim { background: #2a1d07; color: #ffd98f; border: 1px solid #5a3d0c; }
+.def-modo.real { background: #3a0a10; color: #ffb3bb; border: 1px solid #9d1d2b; }
+.agentes-def { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; padding: 0 16px 16px; }
+.agente-def { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; background: var(--panel); }
+.agente-def h4 { margin: 0 0 4px; font-size: 14px; display: flex; gap: 8px; align-items: center; }
+.agente-def .muted { font-size: 12.5px; }
+.agente-def .pie { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; font-size: 12px; }
+.prop-def { display: flex; gap: 12px; align-items: center; border: 1px solid #5a3d0c; background: #1c1407; border-radius: 9px; padding: 10px 12px; margin: 0 16px 10px; }
+.prop-def .x { flex: 1; min-width: 0; }
+.respuesta-inc { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 18px 14px; border-top: 1px solid var(--line); }
+.respuesta-inc .titulo { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin-right: 4px; }
+.btn.defensa { border-color: #9d1d2b; color: #ffc9cf; }
+.btn.defensa:hover { background: #3a0a10; }
+
 </style>
 </head>
 <body class="ed-oficial">
@@ -544,6 +563,7 @@ nav.tabs button.on { border-bottom-color: var(--accent); }
   <button data-tab="incidentes">Incidentes <span class="n" id="nInc">0</span></button>
   <button data-tab="postura" class="solo-oficial">Postura <span class="n" id="nPos">–</span></button>
   <button data-tab="anci" class="solo-oficial" title="Alertas de vulnerabilidades del CSIRT Nacional (ANCI), cruzadas con lo que tenemos">Alertas ANCI <span class="n" id="nAnci">–</span></button>
+  <button data-tab="defensa" class="solo-oficial" title="Agentes de ciberdefensa, avisos, inteligencia de amenazas y aprendizaje">Defensa <span class="n" id="nDef">–</span></button>
   <button data-tab="vt">VirusTotal <span class="n" id="nVT">0</span></button>
   <button data-tab="eventos">Eventos <span class="n" id="nEv">0</span></button>
   <div class="buscador" role="search">
@@ -561,6 +581,7 @@ nav.tabs button.on { border-bottom-color: var(--accent); }
   <section id="t-incidentes" class="oculto"></section>
   <section id="t-postura" class="oculto"></section>
   <section id="t-anci" class="oculto"></section>
+  <section id="t-defensa" class="oculto"></section>
   <section id="t-vt" class="oculto"></section>
   <section id="t-eventos" class="oculto"></section>
 </main>
@@ -1302,7 +1323,7 @@ nav.tabs button.on { border-bottom-color: var(--accent); }
     fbIntentos: 8, fbVentanaMin: 10, sprayUsuarios: 5, mfaFallas: 3, exitoTrasMin: 30,
     escaneoPuertos: 15, escaneoHosts: 20, lateralEquipos: 3, exfilMB: 200, beaconMin: 8,
     ventanaCorrelacionH: 6,
-    ioc: "", reglas: "", confiables: "", noEnlazar: "", dominiosPropios: "", dnsInternos: "", destinosConfiables: "",
+    ioc: "", iocInfo: {}, reglas: "", confiables: "", noEnlazar: "", dominiosPropios: "", dnsInternos: "", destinosConfiables: "",
     vtActivo: false, vtPuente: "http://127.0.0.1:8765", vtTTLh: 24, vtMax: 60, vtUmbral: 3,
   };
 
@@ -1808,10 +1829,16 @@ nav.tabs button.on { border-bottom-color: var(--accent); }
           const eventos = r.ev.map((x) => x.__h.e);
           const t = h0.campo === "dominio" ? "dominio" : h0.campo === "hash" ? "hash" : "ip";
           const internoParte = h0.campo === "srcip" ? h0.e.dstip : h0.e.srcip;
+          const info = (c.iocInfo || {})[h0.ioc] || "";
+          // Lo que el firewall ya bloqueó (el ruido de fondo de internet) queda como información; lo que pasó, o un equipo
+          // interno hablando con algo malicioso, es grave.
+          const bloqueado = eventos.every((e) => e.accion === "bloqueo");
+          const saliente = h0.campo !== "srcip";
           out.push(det({
-            detector: this.id, eventos, tactica: t === "hash" ? "TA0002" : "TA0011", tecnica: t === "hash" ? "" : "T1071", sev: 3,
-            titulo: `Indicador de compromiso: ${h0.ioc}`,
-            resumen: `${eventos.length} evento(s) de ${uniq(eventos.map((e) => e.fuente)).join(", ")} coinciden con tu lista de IOC${internoParte ? `, involucrando a ${internoParte}` : ""}.`,
+            detector: this.id, eventos, tactica: t === "hash" ? "TA0002" : saliente ? "TA0011" : "TA0001", tecnica: t === "hash" ? "" : saliente ? "T1071" : "T1190",
+            sev: bloqueado ? 1 : saliente ? 4 : 3,
+            titulo: info ? `${saliente ? "Comunicación con" : "Conexión desde"} IP de mala reputación: ${h0.ioc}${bloqueado ? " (bloqueada por el firewall)" : ""}` : `Indicador de compromiso: ${h0.ioc}`,
+            resumen: `${eventos.length} evento(s) de ${uniq(eventos.map((e) => e.fuente)).join(", ")} ${info ? `con una IP que figura en: ${info}` : "coinciden con tu lista de IOC"}${internoParte ? `, involucrando a ${internoParte}` : ""}.${bloqueado ? " El firewall ya la bloqueó." : ""}`,
             entidades: [t === "hash" ? null : { t, v: h0.ioc, rol: h0.campo === "srcip" ? "origen" : "objetivo" },
               internoParte ? { t: "ip", v: internoParte, rol: h0.campo === "srcip" ? "objetivo" : "origen" } : null,
               { t: "host", v: h0.e.host, rol: "rel" }],
@@ -2406,6 +2433,8 @@ nav.tabs button.on { border-bottom-color: var(--accent); }
       const nom = V.etiquetaNodo ? V.etiquetaNodo(n) : null;
       const sub = [...(nom && n.t === "ip" ? [n.v] : []), ...(n.alias || [])];
       el("text", { class: "lb", y: R + 14 }, g0).textContent = n.t === "hash" ? n.v.slice(0, 10) + "…" : corta(mk(nom || n.v), 24);
+      const rp = n.t === "ip" && V.ipInfo ? V.ipInfo[n.v] : null;
+      if (rp && rp.sev >= 2) el("text", { class: "al " + (rp.sev >= 3 ? "malo" : "dudoso"), y: R + (sub.length ? 40 : 27) }, g0).textContent = `⚠ ${rp.veredicto}`;
       if (sub.length) el("text", { class: "al", y: R + 27 }, g0).textContent = corta(mk(sub.join(", ")), 30);
       const badge = inc.p0 && n.k === inc.p0.k ? ["P0", css("--s4")] : inc.origen && n.k === inc.origen.k ? ["ORIGEN", "#9d1d2b"] : null;
       if (badge) {
@@ -2414,7 +2443,7 @@ nav.tabs button.on { border-bottom-color: var(--accent); }
         el("rect", { x: -w / 2, y: -8, width: w, height: 16, fill: badge[1] }, b);
         el("text", {}, b).textContent = badge[0];
       }
-      el("title", {}, g0).textContent = `${V.ETQ_TIPO[n.t]}: ${mk(nom && n.t === "host" ? nom : n.v)}${nom && n.t === "ip" ? " · equipo " + mk(nom) : ""}${n.alias && n.alias.length ? " (" + mk(n.alias.join(", ")) + ")" : ""}\nPrimera aparición: ${V.fmtHora(n.primera)}\nRoles: ${n.roles.join(", ")}\n(clic para ver toda su información · arrastra para moverlo)`;
+      el("title", {}, g0).textContent = `${V.ETQ_TIPO[n.t]}: ${mk(nom && n.t === "host" ? nom : n.v)}${nom && n.t === "ip" ? (n.interno ? " · equipo " : " · ") + mk(nom) : ""}${n.alias && n.alias.length ? " (" + mk(n.alias.join(", ")) + ")" : ""}\nPrimera aparición: ${V.fmtHora(n.primera)}\nRoles: ${n.roles.join(", ")}\n(clic para ver toda su información · arrastra para moverlo)`;
       g0.setAttribute("tabindex", "0");
       g0.setAttribute("role", "button");
       g0.setAttribute("aria-label", `${V.ETQ_TIPO[n.t]} ${mk(nom || n.v)}: ver ficha`);
@@ -2698,7 +2727,7 @@ nav.tabs button.on { border-bottom-color: var(--accent); }
   const vivo = (V.vivo = {
     url: "", conectado: false, estado: null, seq: 0, inventario: null, nombres: null, error: "", activo: false,
     ultimoSondeo: 0, ultimosRegistros: 0, NOMBRES,
-    onEventos: () => {}, onEstado: () => {}, onInventario: () => {}, onNombres: () => {},
+    onEventos: () => {}, onEstado: () => {}, onInventario: () => {}, onNombres: () => {}, onDefensa: () => {}, contexto: null, defensa: null, intel: null,
   });
 
   function urlBase(cfg) {
@@ -2779,6 +2808,8 @@ nav.tabs button.on { border-bottom-color: var(--accent); }
     try { vivo.estado = await pedir("/api/estado", 5000); vivo.conectado = true; } catch (e) { vivo.conectado = false; }
     vivo.onEstado();
     try { vivo.inventario = await pedir("/api/inventario", 15000); vivo.onInventario(); } catch (e) { /* sin inventario aún */ }
+    try { vivo.contexto = await pedir("/api/motor/contexto", 10000); } catch (e) { /* servicio antiguo */ }
+    try { vivo.defensa = await pedir("/api/defensa", 10000); vivo.intel = await pedir("/api/intel", 10000); vivo.onDefensa(); } catch (e) { /* servicio antiguo */ }
     try { // IP -> nombre del equipo (DHCP del FortiGate, DNS del AD, Linux, Bitdefender)
       const j = await pedir("/api/nombres", 10000);
       const antes = JSON.stringify(vivo.nombres || {}), ahora = JSON.stringify(j.ips || {});
@@ -2803,7 +2834,8 @@ nav.tabs button.on { border-bottom-color: var(--accent); }
   /** Vuelve a pedir todo el búfer del servicio (al volver de la demo). */
   function reiniciar() { vivo.seq = 0; iniciar(); }
 
-  Object.assign(vivo, { conectar, iniciar, detener, reiniciar, procesar, buscar });
+  async function refrescarDefensa() { try { vivo.defensa = await pedir("/api/defensa", 10000); vivo.onDefensa(); } catch (e) { /* sin servicio */ } }
+  Object.assign(vivo, { conectar, iniciar, detener, reiniciar, procesar, buscar, refrescarDefensa });
 })(typeof window !== "undefined" ? window : globalThis);
 
 </script>
@@ -2876,7 +2908,7 @@ nav.tabs button.on { border-bottom-color: var(--accent); }
   }
   /** Lo que muestra el grafo (y los chips) en vez del valor: el PC de una IP, o un dispositivo personal tapado. */
   V.etiquetaNodo = (n) => {
-    if (n.t === "ip") { const i = infoIP(n.v); return i ? nombreEquipo(i) : null; }
+    if (n.t === "ip") { const i = infoIP(n.v); if (i) return nombreEquipo(i); const x = V.ipInfo && V.ipInfo[n.v]; return x && x.servicio ? x.servicio : null; }
     if (n.t === "host") { const h = infoHost(n.v); if (h.info && V.normHost(h.info.n) === n.v) return nombreEquipo(h.info); }
     return null;
   };
@@ -2987,18 +3019,22 @@ nav.tabs button.on { border-bottom-color: var(--accent); }
     const ioc = [cfgUsuario.ioc || "", ...est.archivos.filter((a) => a.lector === "ioc").map((a) => a.ioc.join("\n"))].join("\n");
     const pistas = (est.modo === "vivo" && V.vivo.estado && V.vivo.estado.consola) || {};
     const juntar = (a, b) => [a || "", ...(b || [])].join("\n");
+    const ctxS = (est.modo === "vivo" && V.vivo.contexto) || {};
     const r = V.detectar(est.eventos, Object.assign({}, cfgUsuario, {
+      iocInfo: ctxS.ioc_info || {},
       noEnlazar: juntar(cfgUsuario.noEnlazar, pistas.noEnlazar), dnsInternos: juntar(cfgUsuario.dnsInternos, pistas.dnsInternos),
       destinosConfiables: juntar(cfgUsuario.destinosConfiables, pistas.destinosConfiables),
-      ioc, vtResultados: V.vt.resultados, vtVigilancia: V.vt.vigilancia,
+      ioc: [ioc, ...(ctxS.ioc || [])].join("\n"), vtResultados: V.vt.resultados, vtVigilancia: V.vt.vigilancia,
       vtArchivos: est.archivos.filter((a) => a.lector === "archivo").map((a) => ({ nombre: a.nombre, sha256: a.sha256, ts: a.cargado })),
     }));
+    if ((ctxS.supresiones || []).length) { const sup = new Set(ctxS.supresiones); r.detecciones = r.detecciones.filter((d) => !sup.has(firmaDet(d))); }
     est.detecciones = r.detecciones; est.porDetector = r.porDetector; est.cfg = r.cfg;
     est.incidentes = V.correlacionar(r.detecciones, { cfg: r.cfg, ipHost: est.ipHost });
     if (!est.incidentes.find((i) => est.sel && i.id === est.sel)) est.sel = est.incidentes[0] ? est.incidentes[0].id : null;
     if (priv.activo) construirMascara();
     renderTodo(opc);
     V.vt.planificar(est, est.cfg);
+    pedirInfoIPs();
   }
   // Re-análisis continuo cuando llegan resultados de VirusTotal (sin cortar una reproducción en curso)
   let tmVT, vtPendiente = false, tmPintarVT;
@@ -3024,6 +3060,7 @@ nav.tabs button.on { border-bottom-color: var(--accent); }
     if (t === "vivo") renderVivo();
     if (t === "postura") renderPostura();
     if (t === "anci") renderAnci();
+    if (t === "defensa") renderDefensa();
     if (t === "eventos") renderEventos();
     $("#novedades").classList.add("oculto");
     window.scrollTo(0, 0);
@@ -3298,7 +3335,7 @@ nav.tabs button.on { border-bottom-color: var(--accent); }
     }));
     // ----- triage
     const guardar = () => { guardarLS(LS_TRI, triage); };
-    $("#selEstado").onchange = (e) => { t.estado = e.target.value; guardar(); $$(`#lista .inc-card[data-id="${CSS.escape(inc.id)}"] .m`)[1].innerHTML = `${fmtFecha(inc.ts).slice(0, 16)} · ${inc.detecciones.length} det. · ${esc(t.estado)}`; };
+    $("#selEstado").onchange = (e) => { t.estado = e.target.value; guardar(); aprenderDeTriage(inc, t.estado); $$(`#lista .inc-card[data-id="${CSS.escape(inc.id)}"] .m`)[1].innerHTML = `${fmtFecha(inc.ts).slice(0, 16)} · ${inc.detecciones.length} det. · ${esc(t.estado)}`; };
     $("#tResp").oninput = (e) => { t.responsable = e.target.value; guardar(); };
     $("#tNotas").oninput = (e) => { t.notas = e.target.value; guardar(); };
     $$("#segDpo button").forEach((b) => (b.onclick = () => {
@@ -3462,6 +3499,7 @@ nav.tabs button.on { border-bottom-color: var(--accent); }
         <button class="btn f-cerrar" data-acc="cerrar" title="Volver a la vista completa (o clic en el fondo del grafo)">✕</button>
       </div>
       ${lineaEquipo(e, conInventario, "fEqU")}
+      ${e.t === "ip" && !e.interno && conServicio() ? `<div class="f-sec"><h5>Servicio y reputación</h5><div id="fRep">${htmlIPInfo(V.ipInfo[e.v])}</div></div>` : ""}
       <div style="display:flex;flex-wrap:wrap;gap:5px">${badge}${e.roles.map((r) => `<span class="chip">${esc(ROL[r] || r)}</span>`).join("")}${V.vt.insignia(e.t, e.v)}</div>
       <div class="f-kpis">
         <div><b>${dets.length}</b><span>detección(es) en este incidente</span></div>
@@ -3473,6 +3511,7 @@ nav.tabs button.on { border-bottom-color: var(--accent); }
         <button class="btn" data-acc="eventos" title="Abre la pestaña Eventos filtrada por esta entidad">🔎 Ver sus eventos</button>
         <button class="btn" data-acc="copiar">⧉ Copiar</button>
         ${dets.length ? `<button class="btn" data-paso="${dets[0].i}">▶ Ir a su primer paso</button>` : ""}
+        ${botonesRespuesta(e, inc)}
       </div>
       ${conInventario ? `<div class="f-sec"><h5>Directorio, nube y antivirus</h5><div id="fInv"><div class="cargando">Consultando el AD, Entra ID y Bitdefender…</div></div></div>`
         : est.esDemo && ["usuario", "host", "ip"].includes(e.t) ? `<div class="f-sec"><h5>Directorio, nube y antivirus</h5><div class="cargando">Con el servicio en vivo aquí aparece su ficha del AD, Entra ID y Bitdefender (en la demo los datos son ficticios).</div></div>` : ""}
@@ -3501,6 +3540,7 @@ nav.tabs button.on { border-bottom-color: var(--accent); }
     p.scrollTop = 0;
     rep.fichaEv = evInc;
     rep.fichaEnt = e;
+    if (e.t === "ip" && !e.interno && conServicio()) cargarIPInfo(e.v, "fRep");
     if (conInventario) {
       const url = `${V.vivo.url}/api/entidad?t=${encodeURIComponent(e.t)}&v=${encodeURIComponent(e.v)}&alias=${encodeURIComponent((e.alias || []).join(","))}`;
       fetch(url, { cache: "no-store" })
@@ -3774,6 +3814,158 @@ nav.tabs button.on { border-bottom-color: var(--accent); }
     if (el) { const d = $("details", el); if (d) d.open = true; el.scrollIntoView({ block: "center" }); el.classList.add("destello"); setTimeout(() => el.classList.remove("destello"), 2200); }
   }
 
+
+  // ================================================================== defensa, inteligencia de IP y aprendizaje (con el servicio)
+  const conServicio = () => V.vivo.conectado && V.vivo.url && !est.esDemo && !BETA;
+  const firmaDet = (d) => `${d.detector}|${String(d.titulo || "").toLowerCase().replace(/\d+([.,]\d+)?/g, "#")}`;
+  async function postServicio(ruta, datos) {
+    const r = await fetch(V.vivo.url + ruta, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(datos) });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    return r.json();
+  }
+  V.ipInfo = V.ipInfo || {};
+  /** Nombre del servicio y reputación de las IP externas que aparecen en los incidentes. */
+  function pedirInfoIPs() {
+    if (!conServicio()) return;
+    const ips = [...new Set(est.incidentes.flatMap((i) => i.entidades.filter((e) => e.t === "ip" && !e.interno).map((e) => e.v)))].slice(0, 300);
+    if (!ips.length) return;
+    fetch(`${V.vivo.url}/api/ip?ips=${ips.join(",")}`, { cache: "no-store" }).then((r) => r.json()).then((j) => {
+      let cambio = false;
+      for (const [ip, d] of Object.entries(j)) if (d) { if (JSON.stringify(V.ipInfo[ip]) !== JSON.stringify(d)) cambio = true; V.ipInfo[ip] = d; }
+      if (cambio && est.tab === "incidentes" && !rep.timer && $("#grafo")) {
+        const inc = est.incidentes.find((i) => i.id === est.sel);
+        if (inc) { dibujarGrafo(inc); rep.graf.hasta(rep.i); if (rep.ficha) rep.graf.seleccionar(rep.ficha); }
+      }
+    }).catch(() => {});
+  }
+  function htmlIPInfo(d) {
+    if (!d) return `<div class="cargando">Consultando…</div>`;
+    const nListas = ((V.vivo.intel || {}).listas || []).filter((l) => l.n).length;
+    const cls = { maliciosa: "mal", sospechosa: "ojo", anonimizador: "ojo" }[d.veredicto] || "ok";
+    return `<dl>
+      <dt>Servicio</dt><dd><b>${esc(d.servicio || "desconocido")}</b>${d.grande ? '<br><span class="muted" style="font-size:11.5px">Proveedor grande: sus IP las comparten muchos servicios legítimos; bloquearla puede cortar otros.</span>' : ""}</dd>
+      ${d.dominios.length ? `<dt>Vista como</dt><dd class="mono">${d.dominios.map(esc).join("<br>")}</dd>` : ""}
+      ${d.apps.length ? `<dt>Aplicación</dt><dd>${d.apps.map(esc).join(", ")}</dd>` : ""}
+      ${d.org || d.red ? `<dt>Dueño de la red</dt><dd>${esc(d.org || "—")}${d.red ? ` <span class="muted mono">${esc(d.red)}</span>` : ""}${d.pais ? ` · ${esc(d.pais)}` : ""}${d.rango ? `<br><span class="dim mono" style="font-size:11px">${esc(d.rango)}</span>` : ""}</dd>` : ""}
+      ${d.ptr ? `<dt>DNS inverso</dt><dd class="mono">${esc(d.ptr)}</dd>` : ""}
+      <dt>Reputación</dt><dd>${d.listas.length ? `<span class="${cls}"><b>${esc(d.veredicto.toUpperCase())}</b></span><br>${d.listas.map((l) => `<span class="chip s${l.peso >= 3 ? 4 : l.peso >= 2 ? 3 : 2}">${esc(l.lista)}</span> <span class="muted" style="font-size:11.5px">${esc(l.desc)}</span>`).join("<br>")}`
+        : `<span class="ok">Sin reportes</span> <span class="muted" style="font-size:11.5px">en ${nListas || "las"} listas de amenazas${d.vt ? "" : "; VirusTotal apagado"}. No garantiza que sea segura.</span>`}</dd>
+      ${d.vt ? `<dt>VirusTotal</dt><dd>${esc(d.vt.malicioso || 0)} de ${esc(d.vt.total || 0)} motores la marcan</dd>` : ""}
+      ${!d.completo ? `<dt></dt><dd class="dim" style="font-size:11px">Consultando el dueño de la red y el DNS inverso; se completa en unos segundos.</dd>` : ""}
+    </dl>`;
+  }
+  function cargarIPInfo(ip, id) {
+    fetch(`${V.vivo.url}/api/ip?ips=${encodeURIComponent(ip)}`, { cache: "no-store" }).then((r) => r.json()).then((j) => {
+      if (j[ip]) V.ipInfo[ip] = j[ip];
+      const el = $("#" + id); if (el) el.innerHTML = htmlIPInfo(j[ip]);
+      if (j[ip] && !j[ip].completo) setTimeout(() => { if ($("#" + id)) cargarIPInfo(ip, id); }, 6000);
+    }).catch(() => { const el = $("#" + id); if (el) el.innerHTML = `<div class="cargando">No se pudo consultar.</div>`; });
+  }
+  const ACC = { bloquear_ip: "⛔ Bloquear IP en el FortiGate", aislar_equipo: "🧱 Aislar equipo (Bitdefender)", deshabilitar_cuenta: "🔒 Deshabilitar cuenta en el AD" };
+  /** Botones de respuesta para una entidad (solo SAURON OFICIAL con servicio). */
+  function botonesRespuesta(e, inc) {
+    if (!conServicio()) return "";
+    const acc = e.t === "ip" && !e.interno ? "bloquear_ip" : e.t === "host" ? "aislar_equipo" : e.t === "usuario" ? "deshabilitar_cuenta" : null;
+    return acc ? `<button class="btn defensa" data-resp="${acc}" data-obj="${esc(e.t === "usuario" ? sinDominio(e.v).split("@")[0] : e.v)}" data-inc="${esc(inc ? inc.id : "")}">${ACC[acc]}</button>` : "";
+  }
+  async function accionManual(accion, objetivo, inc) {
+    const d = V.vivo.defensa || {};
+    const sim = d.modo !== "real";
+    const texto = `${ACC[accion]}: ${objetivo}\n\n${sim ? "SAURON está en MODO SIMULACIÓN: se registra lo que haría, sin tocar nada." : "MODO REAL: la acción se ejecuta ahora en el sistema."}\n\nQueda en el registro y se puede deshacer desde la pestaña Defensa. ¿Continuar?`;
+    if (!confirm(texto)) return;
+    try {
+      const r = await postServicio("/api/defensa", { op: "manual", accion, objetivo, incidente: inc && inc.id, titulo: inc && inc.titulo, sev: inc && inc.banda && inc.banda.sev, motivo: inc ? `Respuesta manual al incidente «${inc.titulo}»` : "Respuesta manual" });
+      const reg = r.registro || {};
+      toast(r.ok ? (reg.estado === "descartada" ? reg.resultado : reg.resultado || "Hecho") : `No se pudo: ${r.error || reg.resultado}`, 7000);
+      V.vivo.refrescarDefensa();
+    } catch (err) { toast("No se pudo: " + err.message); }
+  }
+  document.addEventListener("click", (ev) => {
+    const b = ev.target.closest("[data-resp]");
+    if (!b) return;
+    ev.stopPropagation();
+    accionManual(b.dataset.resp, b.dataset.obj, est.incidentes.find((i) => i.id === b.dataset.inc));
+  });
+  /** El triage enseña: falso positivo = no volver a alertar lo mismo; ataque real = vigilar sus indicadores siempre. */
+  async function aprenderDeTriage(inc, estado) {
+    if (!conServicio()) return;
+    postServicio("/api/aprendizaje", { op: "triage", id: inc.id, estado }).catch(() => {});
+    if (estado === "Falso positivo" && confirm(`¿SAURON debe aprender que esto es un falso positivo y no volver a alertar detecciones iguales?\n\n${inc.detecciones.map((d) => "• " + d.titulo).slice(0, 6).join("\n")}\n\nSe puede deshacer en la pestaña Defensa → Aprendizaje.`)) {
+      for (const d of inc.detecciones) await postServicio("/api/aprendizaje", { op: "suprimir", firma: firmaDet(d), ejemplo: d.titulo, motivo: `Falso positivo (incidente ${inc.id})` }).catch(() => {});
+      toast("Aprendido: esas detecciones ya no generarán incidentes", 6000);
+    }
+    if (["Escalado", "Contenido"].includes(estado)) {
+      const iocs = inc.entidades.filter((e) => (e.t === "ip" && !e.interno) || e.t === "dominio" || e.t === "hash").map((e) => ({ t: e.t, v: e.v }));
+      if (iocs.length && confirm(`¿Guardar en la memoria de amenazas los indicadores de este ataque para vigilarlos siempre?\n\n${iocs.slice(0, 10).map((x) => "• " + x.v).join("\n")}`)) {
+        await postServicio("/api/aprendizaje", { op: "confirmar", iocs, incidente: inc.id, motivo: inc.titulo }).catch(() => {});
+        toast(`${iocs.length} indicador(es) en la memoria de amenazas: si vuelven, SAURON alerta de inmediato`, 6000);
+      }
+    }
+    V.vivo.refrescarDefensa();
+  }
+
+  // ------------------------------------------------------------------ pestaña Defensa
+  const ESTADO_ACC = { propuesta: ["Pendiente", "s2"], ejecutada: ["Ejecutada", "s4"], simulada: ["Simulada", "s2"], fallida: ["Falló", "s3"],
+    descartada: ["Descartada", "s1"], revertida: ["Revertida", "s1"], vencida: ["Vencida", "s1"] };
+  function pintarBadgeDefensa() {
+    const b = $("#nDef"); if (!b) return;
+    const n = ((V.vivo.defensa || {}).propuestas || []).length;
+    b.textContent = V.vivo.defensa ? n : "–"; b.classList.toggle("alerta", n > 0);
+  }
+  function renderDefensa() {
+    const s = $("#t-defensa"), d = V.vivo.defensa;
+    if (!d) { s.innerHTML = `<div class="vacio">${V.vivo.conectado ? "Leyendo el estado de la defensa…" : "La defensa funciona con el servicio SAURON en este equipo."}</div>`; return; }
+    const m = d.metricas || {}, mo = d.motor || {}, av = d.avisos || {}, intel = V.vivo.intel || {};
+    const fila = (r) => {
+      const [et, sv] = ESTADO_ACC[r.estado] || [r.estado, "s1"];
+      return `<tr><td class="mono" style="white-space:nowrap">${fmtFecha(r.ts * 1000).slice(0, 16)}</td><td><span class="chip ${sv}">${et}</span>${r.origen === "auto" ? ' <span class="chip">automática</span>' : ""}</td>
+        <td><b>${esc(ACC[r.accion] || r.accion)}</b><br><span class="mono">${esc(r.objetivo)}</span></td><td style="font-size:12.5px">${esc(r.motivo)}<br><span class="muted">${esc(r.resultado || "")}</span>${r.vence && ["ejecutada", "simulada"].includes(r.estado) ? `<br><span class="dim">vence ${fmtFecha(r.vence * 1000).slice(0, 16)}</span>` : ""}</td>
+        <td>${r.estado === "propuesta" ? `<button class="btn peq pri" data-op="aprobar" data-id="${r.id}">Ejecutar</button> <button class="btn peq" data-op="descartar" data-id="${r.id}">Descartar</button>` : ["ejecutada", "simulada"].includes(r.estado) ? `<button class="btn peq" data-op="deshacer" data-id="${r.id}">Deshacer</button>` : ""}</td></tr>`;
+    };
+    s.innerHTML = `
+      <div class="panel def-cab">
+        <div class="def-modo ${d.modo === "real" ? "real" : "sim"}">${d.modo === "real" ? "DEFENSA ACTIVA" : "MODO SIMULACIÓN"}</div>
+        <div style="flex:1;min-width:300px"><b>Agentes de ciberdefensa</b><div class="muted" style="font-size:12.5px">${d.modo === "real" ? "Las acciones automáticas y aprobadas se ejecutan en el FortiGate, Bitdefender, el AD y Microsoft 365." : "Los agentes deciden y registran lo que harían, pero no tocan nada. Se pasa a defensa activa en el config (defensa.modo = \"real\") cuando existan las credenciales de escritura acotadas."}
+          Motor 24/7: <b class="${mo.estado === "ok" ? "ok" : "ojo"}">${esc(mo.estado || "—")}</b>${mo.ultimo ? ` · último análisis ${hace(mo.ultimo * 1000)} · ${fmtNum(mo.eventos)} eventos` : ""}${mo.error ? ` · <span class="ojo">${esc(mo.error)}</span>` : ""}
+          · tope ${d.limites.max_acciones_hora} acciones automáticas por hora · bloqueos de ${d.limites.bloqueo_horas} h</div></div>
+        <div><b>Avisos a Teams</b><div class="muted" style="font-size:12.5px">${av.teams ? `activos · desde nivel ${["", "bajo", "medio", "alto", "crítico"][av.umbral] || av.umbral}${av.error ? ` · <span class="ojo">${esc(av.error)}</span>` : ""}` : '<span class="ojo">sin configurar</span> (falta el webhook de Teams)'}</div>
+          <button class="btn peq" id="bProbarAviso" ${av.teams ? "" : "disabled"}>Enviar aviso de prueba</button></div>
+      </div>
+      ${d.propuestas.length ? `<div class="panel" style="margin-top:16px"><h3>Esperan tu decisión (${d.propuestas.length})</h3>${d.propuestas.map((r) => `<div class="prop-def"><div class="x"><b>${esc(ACC[r.accion] || r.accion)}: <span class="mono">${esc(r.objetivo)}</span></b> <span class="chip">${esc(r.certeza)} certeza</span><div class="muted" style="font-size:12.5px">${esc(r.motivo)}${r.resultado ? ` · ${esc(r.resultado)}` : ""}</div></div>
+        <button class="btn pri" data-op="aprobar" data-id="${r.id}">Ejecutar</button><button class="btn" data-op="descartar" data-id="${r.id}">Descartar</button></div>`).join("")}</div>` : ""}
+      <div class="panel" style="margin-top:16px"><h3>Agentes</h3><div class="agentes-def">${d.agentes.map((a) => `<div class="agente-def"><h4>${a.activo ? "🛡️" : "⏸"} ${esc(a.nombre)}</h4><div class="muted">${esc(a.que)}</div>
+        <div class="pie"><span class="chip ${a.auto ? "s3" : ""}">${a.auto ? "actúa solo con certeza alta" : "propone; decide una persona"}</span><span class="chip ${a.conector ? "" : "s2"}">${a.conector ? "conector listo" : "sin credencial de escritura"}</span><span class="chip">${a.acciones} acción(es)</span></div></div>`).join("")}</div>
+        <div class="muted" style="padding:0 16px 14px;font-size:12px">Resguardos fijos: nunca bloquea IPs internas, del propio firewall ni destinos confiables; no bloquea solo a proveedores grandes (Microsoft, Google, AWS…); no aísla servidores ni controladores de dominio; no deshabilita cuentas integradas, de servicio ni con privilegios de dominio; los bloqueos vencen solos.</div></div>
+      <div class="dos" style="margin-top:16px">
+        <div class="panel"><h3>Aprendizaje</h3><div style="padding:0 16px 16px">
+          <div class="kpis" style="margin:0 0 12px">${[[m.incidentes || 0, "incidentes analizados"], [m.confirmados || 0, "ataques confirmados"], [m.falsos_positivos || 0, "falsos positivos"], [m.precision == null ? "—" : m.precision + "%", "precisión (según tu triage)"]].map(([v, l]) => `<div class="kpi"><div class="v">${v}</div><div class="l">${l}</div></div>`).join("")}</div>
+          <h5 class="muted" style="margin:8px 0">Suprimido por falso positivo (${d.aprendizaje.supresiones.length})</h5>
+          ${d.aprendizaje.supresiones.map((x) => `<div class="f-fila"><span class="x">${esc(x.ejemplo)}<br><span class="muted" style="font-size:11.5px">${esc(x.motivo)} · ${fmtFecha(x.ts * 1000).slice(0, 10)}</span></span><button class="btn peq" data-apr="quitar" data-firma="${esc(x.firma)}">Volver a alertar</button></div>`).join("") || '<div class="dim" style="font-size:12.5px">Nada todavía. Al marcar un incidente como «Falso positivo», SAURON ofrece aprenderlo.</div>'}
+          <h5 class="muted" style="margin:14px 0 8px">Memoria de amenazas (${d.aprendizaje.memoria.length}) · se vigilan siempre</h5>
+          ${d.aprendizaje.memoria.slice(0, 40).map((x) => `<div class="f-fila"><span class="x"><span class="mono">${esc(x.v)}</span><br><span class="muted" style="font-size:11.5px">${esc(x.motivo || "")} · ${fmtFecha(x.ts * 1000).slice(0, 10)}</span></span><button class="btn peq" data-apr="olvidar" data-v="${esc(x.v)}">Olvidar</button></div>`).join("") || '<div class="dim" style="font-size:12.5px">Vacía. Al marcar un incidente como «Escalado» o «Contenido», SAURON guarda sus IP, dominios y hashes.</div>'}
+        </div></div>
+        <div class="panel"><h3>Inteligencia de amenazas</h3><div style="padding:0 16px 16px">
+          <div class="muted" style="font-size:12.5px;margin-bottom:8px">Listas públicas descargadas a este equipo una vez al día: cada IP del tráfico se compara localmente, sin enviarla a nadie.</div>
+          <table class="t"><tbody>${(intel.listas || []).map((l) => `<tr><td>${esc(l.nombre)}<br><span class="muted" style="font-size:11.5px">${esc(l.desc)}</span></td><td class="mono">${fmtNum(l.n)}</td><td>${l.error ? `<span class="ojo" style="font-size:11.5px">${esc(l.error.slice(0, 60))}</span>` : l.leido ? `<span class="ok">al día</span>` : ""}</td></tr>`).join("")}</tbody></table>
+          <h5 class="muted" style="margin:14px 0 8px">IPs de mala reputación vistas en el tráfico (${(intel.hits || []).length})</h5>
+          ${(intel.hits || []).slice(0, 25).map((h) => `<div class="f-fila fg-link" ${fgAttr("ip", h.ip)}><span class="x"><span class="mono">${esc(h.ip)}</span> · ${esc(h.roles.join(" y "))}${h.internos.length ? ` · con ${esc(h.internos.slice(0, 3).join(", "))}` : ""}<br><span class="muted" style="font-size:11.5px">${esc(h.listas.map((l) => l.lista).join(", "))} · ${fmtNum(h.n)} vez(es)</span></span></div>`).join("") || '<div class="dim" style="font-size:12.5px">Ninguna por ahora.</div>'}
+        </div></div>
+      </div>
+      <div class="panel" style="margin-top:16px"><h3>Registro de acciones</h3>
+        ${d.registro.length ? `<div style="overflow:auto"><table class="t"><thead><tr><th>Cuándo</th><th>Estado</th><th>Acción</th><th>Motivo y resultado</th><th></th></tr></thead><tbody>${d.registro.slice(0, 100).map(fila).join("")}</tbody></table></div>` : `<div class="vacio" style="padding:30px">Sin acciones todavía. Cuando un agente actúe o proponga algo, queda aquí.</div>`}</div>`;
+    $$("[data-op]", s).forEach((b) => (b.onclick = async () => {
+      if (b.dataset.op === "aprobar" && !confirm(`¿Ejecutar esta acción?${d.modo === "real" ? " Se aplica de verdad." : " (modo simulación: solo se registra)"}`)) return;
+      try { const r = await postServicio("/api/defensa", { op: b.dataset.op, id: b.dataset.id }); toast(r.ok ? (r.registro.resultado || "Hecho") : r.error, 6000); } catch (e) { toast("No se pudo: " + e.message); }
+      V.vivo.refrescarDefensa();
+    }));
+    $$("[data-apr]", s).forEach((b) => (b.onclick = async () => {
+      await postServicio("/api/aprendizaje", { op: b.dataset.apr, firma: b.dataset.firma, v: b.dataset.v }).catch(() => {});
+      toast(b.dataset.apr === "quitar" ? "Esas detecciones vuelven a alertar" : "Indicador olvidado"); V.vivo.refrescarDefensa();
+    }));
+    const bp = $("#bProbarAviso");
+    if (bp) bp.onclick = async () => { const r = await postServicio("/api/defensa", { op: "probar_aviso" }).catch((e) => ({ error: e.message })); toast(r.ok ? "Aviso enviado a Teams" : `No llegó: ${r.error || "revisa el webhook"}`, 7000); };
+  }
+
   // ================================================================== ficha de cualquier entidad (buscador, equipos, postura, eventos)
   const fg = { e: null, ev: [] };
   function entidadDe(t, v) {
@@ -3818,6 +4010,7 @@ nav.tabs button.on { border-bottom-color: var(--accent); }
         <button class="btn f-cerrar" data-fga="cerrar" title="Cerrar (Esc)">✕</button>
       </div>
       ${lineaEquipo(e, conInv, "fgEqU")}
+      ${e.t === "ip" && !e.interno && conServicio() ? `<div class="f-sec"><h5>Servicio y reputación</h5><div id="fgRep">${htmlIPInfo(V.ipInfo[e.v])}</div></div>` : ""}
       <div style="display:flex;flex-wrap:wrap;gap:5px">${V.vt.insignia(e.t, e.v)}${incs.length ? `<span class="chip s${incs[0].i.banda.sev}">En ${incs.length} incidente(s)</span>` : `<span class="chip">Sin incidentes en la ventana</span>`}${hall.length ? `<span class="chip s${hall[0].sev}">${hall.length} hallazgo(s) de postura</span>` : ""}</div>
       <div class="f-kpis">
         <div><b>${fmtNum(evTodos.length)}</b><span>eventos en la ventana</span></div>
@@ -3829,6 +4022,7 @@ nav.tabs button.on { border-bottom-color: var(--accent); }
         <button class="btn" data-fga="eventos" title="Abre la pestaña Eventos filtrada">🔎 Ver sus eventos</button>
         <button class="btn" data-fga="copiar">⧉ Copiar</button>
         ${incs.length ? `<button class="btn" data-fgi="${esc(incs[0].i.id)}" data-fgk="${esc(incs[0].k)}">▶ Ver en el incidente más grave</button>` : ""}
+        ${botonesRespuesta(e, incs.length ? incs[0].i : null)}
       </div>
       ${conInv ? `<div class="f-sec"><h5>Directorio, red, nube y antivirus</h5><div id="fgInv"><div class="cargando">Consultando el AD, el DHCP, Entra ID y Bitdefender…</div></div></div>` : ""}
       ${incs.length ? `<div class="f-sec"><h5>Incidentes donde aparece (${incs.length})</h5>${incs.map(({ i, k }) => `<div class="f-fila" data-fgi="${esc(i.id)}" data-fgk="${esc(k)}" title="Abrir el incidente con esta entidad seleccionada en el grafo"><span class="h"><span class="chip s${i.banda.sev}" style="font-size:10.5px;padding:0 6px">${i.score}</span></span><span class="x">${esc(i.titulo)}<br><span class="muted" style="font-size:11.5px">${fmtFecha(i.ts).slice(0, 16)} · ${i.detecciones.length} det. · ${esc(tri(i.id).estado)}</span></span></div>`).join("")}</div>` : ""}
@@ -3847,6 +4041,7 @@ nav.tabs button.on { border-bottom-color: var(--accent); }
     $("#fichaG").classList.remove("oculto"); $("#fgVelo").classList.remove("oculto");
     $("#fichaG").scrollTop = 0;
     $("#fichaG").focus({ preventScroll: true });
+    if (e.t === "ip" && !e.interno && conServicio()) cargarIPInfo(e.v, "fgRep");
     if (conInv) {
       const url = `${V.vivo.url}/api/entidad?t=${encodeURIComponent(e.t)}&v=${encodeURIComponent(e.v)}&alias=${encodeURIComponent((e.alias || []).join(","))}`;
       fetch(url, { cache: "no-store" })
@@ -4292,6 +4487,7 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
     V.vivo.onEventos = alLlegarEventos;
     V.vivo.onEstado = () => { pintarVivo(); if (est.tab === "vivo") renderVivo(); };
     V.vivo.onNombres = () => { if (est.modo === "vivo") programarVivo(); };
+    V.vivo.onDefensa = () => { pintarBadgeDefensa(); if (est.tab === "defensa" && !document.activeElement.closest("#t-defensa")) renderDefensa(); };
     V.vivo.onInventario = () => {
       if (priv.activo) construirMascara();
       pintarVivo(); pintarBadgeAnci(); avisarAnciNuevas();

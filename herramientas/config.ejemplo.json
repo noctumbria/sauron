@@ -111,5 +111,76 @@
         }
       ]
     }
+  },
+  "defensa": {
+    "modo": "simulacion",
+    "max_acciones_hora": 5,
+    "bloqueo_horas": 24,
+    "protegidos": [],
+    "agentes": {
+      "bloqueo_atacantes": {
+        "activo": true,
+        "auto": true
+      },
+      "corte_c2": {
+        "activo": true,
+        "auto": true
+      },
+      "contencion_equipo": {
+        "activo": true,
+        "auto": false
+      },
+      "contencion_cuenta": {
+        "activo": true,
+        "auto": false
+      }
+    },
+    "fortigate": {
+      "token": {
+        "boveda": "FortiGate — API sauron-respuesta (escritura solo en direcciones)"
+      },
+      "grupo": "SAURON-BLOQUEO"
+    },
+    "bitdefender": {
+      "clave": {
+        "boveda": "GravityZone — API key de respuesta (red)"
+      }
+    },
+    "ad": {
+      "usuario": {
+        "env": "SAURON_RESP_AD_USER"
+      },
+      "clave": {
+        "env": "SAURON_RESP_AD_PASS"
+      }
+    },
+    "graph": {
+      "tenant": {
+        "env": "GRAPH_TENANT"
+      },
+      "client_id": {
+        "env": "SAURON_RESP_GRAPH_ID"
+      },
+      "secreto": {
+        "env": "SAURON_RESP_GRAPH_SECRET"
+      }
+    }
+  },
+  "avisos": {
+    "umbral": 3,
+    "max_por_hora": 20,
+    "teams": {
+      "webhook": {
+        "env": "SAURON_TEAMS_WEBHOOK"
+      }
+    }
+  },
+  "motor": {
+    "activo": true,
+    "ventana_horas": 6
+  },
+  "inteligencia": {
+    "listas_cada_h": 24,
+    "rdap": true
   }
 }

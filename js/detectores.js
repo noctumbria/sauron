@@ -39,7 +39,7 @@
     fbIntentos: 8, fbVentanaMin: 10, sprayUsuarios: 5, mfaFallas: 3, exitoTrasMin: 30,
     escaneoPuertos: 15, escaneoHosts: 20, lateralEquipos: 3, exfilMB: 200, beaconMin: 8,
     ventanaCorrelacionH: 6,
-    ioc: "", reglas: "", confiables: "", noEnlazar: "", dominiosPropios: "", dnsInternos: "", destinosConfiables: "",
+    ioc: "", iocInfo: {}, reglas: "", confiables: "", noEnlazar: "", dominiosPropios: "", dnsInternos: "", destinosConfiables: "",
     vtActivo: false, vtPuente: "http://127.0.0.1:8765", vtTTLh: 24, vtMax: 60, vtUmbral: 3,
   };
 
@@ -545,10 +545,16 @@
           const eventos = r.ev.map((x) => x.__h.e);
           const t = h0.campo === "dominio" ? "dominio" : h0.campo === "hash" ? "hash" : "ip";
           const internoParte = h0.campo === "srcip" ? h0.e.dstip : h0.e.srcip;
+          const info = (c.iocInfo || {})[h0.ioc] || "";
+          // Lo que el firewall ya bloqueó (el ruido de fondo de internet) queda como información; lo que pasó, o un equipo
+          // interno hablando con algo malicioso, es grave.
+          const bloqueado = eventos.every((e) => e.accion === "bloqueo");
+          const saliente = h0.campo !== "srcip";
           out.push(det({
-            detector: this.id, eventos, tactica: t === "hash" ? "TA0002" : "TA0011", tecnica: t === "hash" ? "" : "T1071", sev: 3,
-            titulo: `Indicador de compromiso: ${h0.ioc}`,
-            resumen: `${eventos.length} evento(s) de ${uniq(eventos.map((e) => e.fuente)).join(", ")} coinciden con tu lista de IOC${internoParte ? `, involucrando a ${internoParte}` : ""}.`,
+            detector: this.id, eventos, tactica: t === "hash" ? "TA0002" : saliente ? "TA0011" : "TA0001", tecnica: t === "hash" ? "" : saliente ? "T1071" : "T1190",
+            sev: bloqueado ? 1 : saliente ? 4 : 3,
+            titulo: info ? `${saliente ? "Comunicación con" : "Conexión desde"} IP de mala reputación: ${h0.ioc}${bloqueado ? " (bloqueada por el firewall)" : ""}` : `Indicador de compromiso: ${h0.ioc}`,
+            resumen: `${eventos.length} evento(s) de ${uniq(eventos.map((e) => e.fuente)).join(", ")} ${info ? `con una IP que figura en: ${info}` : "coinciden con tu lista de IOC"}${internoParte ? `, involucrando a ${internoParte}` : ""}.${bloqueado ? " El firewall ya la bloqueó." : ""}`,
             entidades: [t === "hash" ? null : { t, v: h0.ioc, rol: h0.campo === "srcip" ? "origen" : "objetivo" },
               internoParte ? { t: "ip", v: internoParte, rol: h0.campo === "srcip" ? "objetivo" : "origen" } : null,
               { t: "host", v: h0.e.host, rol: "rel" }],

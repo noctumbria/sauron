@@ -1,4 +1,4 @@
-# SAURON — Centro de Operaciones de Seguridad · versión 1.0
+# SAURON — Centro de Operaciones de Seguridad · versión 1.1
 
 **SAURON BETA en línea (demostración con datos ficticios):** https://noctumbria.github.io/sauron/ · **Presentación guiada:** https://noctumbria.github.io/sauron/#presentacion
 
@@ -30,6 +30,37 @@ SAURON vigila la red en **tiempo real y en solo lectura**: junta lo que registra
 ```
 
 Es la misma arquitectura de los SOC comerciales: **un colector instalado** cerca de las fuentes y **una consola web**. La consola se puede usar en el navegador o **instalar como aplicación de escritorio**, con su ícono y su ventana propia.
+
+## Defensa, avisos, inteligencia y aprendizaje (1.1)
+
+- **Motor 24/7:** el servicio lanza `herramientas/sauron_motor.js` (el mismo motor de la consola, en Node). Detecta, avisa y defiende aunque nadie tenga la consola abierta. Requiere Node.js.
+- **Agentes de ciberdefensa** (pestaña Defensa):
+
+  | Agente | Acción | Por defecto |
+  |---|---|---|
+  | Bloqueo de atacantes externos | IP de internet al grupo `SAURON-BLOQUEO` del FortiGate | Solo si la certeza es alta |
+  | Corte de comunicaciones maliciosas | Bloquea la salida a un servidor malicioso | Solo si la certeza es alta |
+  | Contención de equipos | Aísla el equipo con Bitdefender | Propone; decide una persona |
+  | Contención de cuentas | Deshabilita la cuenta en el AD y cierra sus sesiones de Microsoft 365 | Propone; decide una persona |
+
+  Resguardos fijos:
+  - **Simulación por defecto** (`defensa.modo`).
+  - **Intocables:** IPs internas, el propio firewall, los destinos confiables, los servidores y DC, y las cuentas integradas, de servicio o con privilegios de dominio.
+  - **Proveedores grandes:** no se bloquean solos.
+  - **Tope:** acciones automáticas por hora.
+  - **Bloqueos:** vencen solos.
+  - **Registro:** queda todo, con deshacer.
+
+  Cada acción usa una **credencial de escritura propia y acotada** (`defensa.*`), nunca las de lectura. Para el FortiGate hay que crear una vez el grupo de direcciones `SAURON-BLOQUEO` y reglas de denegación que lo usen.
+- **Avisos a Teams:** un flujo de Teams «Publicar en un canal cuando se recibe una solicitud de webhook». Se ingresa su URL en `avisos.teams.webhook` (como secreto). Avisa los incidentes desde nivel alto (`avisos.umbral`) y cada acción de defensa, y llega al celular con la app de Teams.
+- **Inteligencia de IP:**
+  - **Nombre del servicio:** cada IP externa muestra el servicio que hay detrás (Microsoft, Amazon AWS, Meta, «Coupa Software · Amazon AWS»…). Se arma con lo que vio el FortiGate, el DNS inverso y el dueño de la red según RDAP.
+  - **Reputación:** se revisa en listas públicas que se descargan una vez al día al equipo: abuse.ch Feodo, Spamhaus DROP, Emerging Threats, CINS Army, blocklist.de y nodos Tor. Las IPs no se envían a nadie.
+  - **Ruido de fondo:** lo que el firewall ya bloqueó queda como información.
+- **Aprendizaje:**
+  - **Falso positivo:** al marcarlo en el triage, SAURON ofrece no volver a alertar detecciones iguales.
+  - **Ataque confirmado:** «Escalado» o «Contenido» guardan sus IP, dominios y hashes en la memoria de amenazas, que se vigila siempre.
+  - **Precisión:** se mide según tu triage.
 
 ## Instalación (Windows, sin privilegios de administrador)
 
@@ -113,5 +144,6 @@ python herramientas/sauron_servicio.py --probar
 
 ## Versiones
 
+- **1.1.0 (15-12-2026):** motor 24/7, agentes de ciberdefensa con simulación y resguardos, avisos a Teams, nombre y reputación de cada IP externa, aprendizaje por triage.
 - **1.0.0 (15-12-2026):** primera versión oficial. Separa la edición OFICIAL (datos reales) de la BETA (demostración). Incluye el monitoreo en vivo de 7 fuentes, la postura, las alertas del CSIRT Nacional cruzadas con el inventario y el catálogo KEV, el buscador, las fichas de entidades y la identificación de equipos por IP.
 - Antes de la 1.0 hubo versiones de desarrollo: VIGÍA 1.x (analizador de archivos) y SAURON 2.0 a 2.3 (servicio en tiempo real, Active Directory, grafo interactivo, buscador y ANCI).

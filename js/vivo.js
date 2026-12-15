@@ -10,7 +10,7 @@
   const vivo = (V.vivo = {
     url: "", conectado: false, estado: null, seq: 0, inventario: null, nombres: null, error: "", activo: false,
     ultimoSondeo: 0, ultimosRegistros: 0, NOMBRES,
-    onEventos: () => {}, onEstado: () => {}, onInventario: () => {}, onNombres: () => {},
+    onEventos: () => {}, onEstado: () => {}, onInventario: () => {}, onNombres: () => {}, onDefensa: () => {}, contexto: null, defensa: null, intel: null,
   });
 
   function urlBase(cfg) {
@@ -91,6 +91,8 @@
     try { vivo.estado = await pedir("/api/estado", 5000); vivo.conectado = true; } catch (e) { vivo.conectado = false; }
     vivo.onEstado();
     try { vivo.inventario = await pedir("/api/inventario", 15000); vivo.onInventario(); } catch (e) { /* sin inventario aún */ }
+    try { vivo.contexto = await pedir("/api/motor/contexto", 10000); } catch (e) { /* servicio antiguo */ }
+    try { vivo.defensa = await pedir("/api/defensa", 10000); vivo.intel = await pedir("/api/intel", 10000); vivo.onDefensa(); } catch (e) { /* servicio antiguo */ }
     try { // IP -> nombre del equipo (DHCP del FortiGate, DNS del AD, Linux, Bitdefender)
       const j = await pedir("/api/nombres", 10000);
       const antes = JSON.stringify(vivo.nombres || {}), ahora = JSON.stringify(j.ips || {});
@@ -115,5 +117,6 @@
   /** Vuelve a pedir todo el búfer del servicio (al volver de la demo). */
   function reiniciar() { vivo.seq = 0; iniciar(); }
 
-  Object.assign(vivo, { conectar, iniciar, detener, reiniciar, procesar, buscar });
+  async function refrescarDefensa() { try { vivo.defensa = await pedir("/api/defensa", 10000); vivo.onDefensa(); } catch (e) { /* sin servicio */ } }
+  Object.assign(vivo, { conectar, iniciar, detener, reiniciar, procesar, buscar, refrescarDefensa });
 })(typeof window !== "undefined" ? window : globalThis);
