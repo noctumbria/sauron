@@ -29,7 +29,7 @@
   <div class="esp"></div>
   <input type="file" id="archivo" multiple hidden>
   <button class="btn pri" id="bCargar">＋ Cargar evidencia</button>
-  <button class="btn acento" id="bPresentar" title="Recorrido guiado de 16 pasos con el escenario de demostración">◉ Presentación guiada</button>
+  <button class="btn acento" id="bPresentar" title="Recorrido guiado con el escenario de demostración y, si el servicio está conectado, la red en vivo">◉ Presentación guiada</button>
   <button class="btn" id="bDemo">▶ Demo</button>
   <button class="btn" id="bPriv" title="Oculta nombres de cuentas y correos para proyectar en pantalla">◐ Privacidad</button>
   <button class="btn" id="bAjustes">⚙ Ajustes</button>
@@ -40,6 +40,7 @@
   <button data-tab="flujo">Mapa de agentes</button>
   <button data-tab="incidentes">Incidentes <span class="n" id="nInc">0</span></button>
   <button data-tab="postura">Postura <span class="n" id="nPos">–</span></button>
+  <button data-tab="anci" title="Alertas de vulnerabilidades del CSIRT Nacional (ANCI), cruzadas con lo que tenemos">Alertas ANCI <span class="n" id="nAnci">–</span></button>
   <button data-tab="vt">VirusTotal <span class="n" id="nVT">0</span></button>
   <button data-tab="eventos">Eventos <span class="n" id="nEv">0</span></button>
   <div class="buscador" role="search">
@@ -55,6 +56,7 @@
   <section id="t-flujo" class="oculto"></section>
   <section id="t-incidentes" class="oculto"></section>
   <section id="t-postura" class="oculto"></section>
+  <section id="t-anci" class="oculto"></section>
   <section id="t-vt" class="oculto"></section>
   <section id="t-eventos" class="oculto"></section>
 </main>

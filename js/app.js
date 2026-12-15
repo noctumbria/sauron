@@ -209,6 +209,7 @@
     if (t === "vt") renderVT();
     if (t === "vivo") renderVivo();
     if (t === "postura") renderPostura();
+    if (t === "anci") renderAnci();
     if (t === "eventos") renderEventos();
     $("#novedades").classList.add("oculto");
     window.scrollTo(0, 0);
@@ -232,6 +233,8 @@
     }
     if (est.tab === "vivo") renderVivo();
     if (est.tab === "postura") renderPostura();
+    if (est.tab === "anci" && !enVivo) renderAnci();
+    pintarBadgeAnci();
     pintarVivo();
     pintarEstadoVT();
     if (tourI >= 0) reaplicarFoco();
@@ -853,6 +856,106 @@
   }
 
 
+
+  // ================================================================== alertas del CSIRT Nacional (ANCI) cruzadas con el inventario
+  const LS_ANCI = "sauron.anci.v1";
+  const anciEstado = leerLS(LS_ANCI) || { estados: {}, vistas: {} };
+  const ESTADOS_ANCI = ["Pendiente", "En revisión", "Parchado", "No aplica"];
+  const anciFiltro = { soloNos: true, tipo: "vul" };
+  const estAnci = (cod) => anciEstado.estados[cod] || "Pendiente";
+  const anci = () => (V.vivo.inventario || {}).csirt || null;
+  const anciPendientes = (c) => (c ? c.alertas.filter((a) => a.afecta.length && a.tipo === "Vulnerabilidad" && Date.now() / 1000 - a.ts < 30 * 86400 && !["Parchado", "No aplica"].includes(estAnci(a.cod)))
+    .sort((a, b) => ((b.kev || []).length > 0) - ((a.kev || []).length > 0) || b.ts - a.ts) : []);
+  function pintarBadgeAnci() {
+    const c = anci(), b = $("#nAnci");
+    if (!b) return;
+    const n = anciPendientes(c).length;
+    b.textContent = c ? n : "–";
+    b.classList.toggle("alerta", n > 0);
+  }
+  /** Avisa una sola vez por cada alerta nueva que nos afecta. */
+  function avisarAnciNuevas() {
+    const c = anci();
+    if (!c) return;
+    const primeraVez = !Object.keys(anciEstado.vistas).length;
+    const nuevas = c.alertas.filter((a) => a.afecta.length && a.tipo === "Vulnerabilidad" && !anciEstado.vistas[a.cod]);
+    for (const a of c.alertas) anciEstado.vistas[a.cod] = 1;
+    guardarLS(LS_ANCI, anciEstado);
+    if (primeraVez || !nuevas.length) return;
+    const a = nuevas[0];
+    toast(`Nueva alerta de la ANCI que nos afecta: ${a.cod} · ${a.titulo}${nuevas.length > 1 ? ` (+${nuevas.length - 1})` : ""}`, 9000);
+  }
+  const fechaCorta = (ts) => fmtFecha(ts * 1000).slice(0, 10);
+  const chipCVSS = (v) => (v == null ? "" : `<span class="chip s${v >= 9 ? 4 : v >= 7 ? 3 : v >= 4 ? 2 : 1}">CVSS ${v.toFixed(1)}</span>`);
+  function htmlAlerta(a, abierta) {
+    const est0 = estAnci(a.cod);
+    const activos = (x) => x.activos.map((n) => /^[A-Za-z0-9][\w.-]*$/.test(n) ? `<span class="fg-link" ${fgAttr("host", n.toLowerCase())}>${esc(n)}</span>` : `<span>${esc(n)}</span>`).join("") + (x.n > x.activos.length ? `<span class="dim">… y ${fmtNum(x.n - x.activos.length)} más</span>` : "");
+    return `<div class="alerta-anci ${a.afecta.length ? "nos" : ""} ${["Parchado", "No aplica"].includes(est0) ? "cerrada" : ""}" data-cod="${esc(a.cod)}">
+      <div class="aa-cab">
+        <span class="mono aa-cod">${esc(a.cod)}</span><span class="muted">${fechaCorta(a.ts)}</span>${chipCVSS(a.cvss)}
+        ${a.tipo !== "Vulnerabilidad" ? `<span class="chip">${esc(a.tipo)}</span>` : ""}
+        ${(a.kev || []).length ? `<span class="chip s4" title="CVE de esta alerta en el catálogo KEV de CISA: se están explotando de verdad">Explotada activamente${a.ransomware ? " · ransomware" : ""}</span>` : ""}
+        <b class="aa-tit">${esc(a.titulo)}</b>
+        ${a.tipo === "Vulnerabilidad" ? `<select class="aa-est" data-cod="${esc(a.cod)}" title="Estado de esta alerta en la organización (se guarda en este equipo)">${ESTADOS_ANCI.map((x) => `<option ${x === est0 ? "selected" : ""}>${x}</option>`).join("")}</select>` : ""}
+      </div>
+      ${a.afecta.length ? `<div class="aa-nos"><b>Nos afecta:</b> ${a.afecta.map((x) => `<span class="chip s3" title="${esc(x.nivel === "instalado" ? "Instalado en el servidor (versión real)" : x.nivel === "específico" ? "Versión exacta del sistema operativo en el AD" : x.nivel === "declarado" ? "Declarada en la configuración" : "Familia de producto que usamos")}">${esc(x.tec)} · ${fmtNum(x.n)}</span>`).join(" ")}</div>`
+        : a.tipo === "Vulnerabilidad" ? `<div class="aa-nos dim">No calza con nada del inventario (sistemas del AD, FortiGate, software de los Linux, Bitdefender, Microsoft 365 ni lo declarado).</div>` : ""}
+      ${(a.resumen || "").replace(/^[\]>\s]+|[\s\]>]+$/g, "") ? `<div class="aa-res muted">${esc(a.resumen.replace(/^[\]>\s]+|[\s\]>]+$/g, ""))}</div>` : ""}
+      <details ${abierta ? "open" : ""}><summary>Detalle${a.n_cves ? ` · ${fmtNum(a.n_cves)} CVE` : ""}${(a.productos || []).length ? ` · ${(a.productos || []).length} producto(s)` : ""}</summary>
+        ${a.afecta.length ? `<div class="aa-sec"><h5>Nuestros activos afectados</h5>${a.afecta.map((x) => `<div class="aa-act"><b>${esc(x.tec)}</b><div class="objs">${activos(x)}</div></div>`).join("")}
+          ${a.afecta.some((x) => /forti/i.test(x.tec)) && anci().fortios ? `<div class="muted" style="font-size:12px">Nuestro FortiGate tiene FortiOS <b>${esc(anci().fortios)}</b>: compárala con las versiones afectadas.</div>` : ""}</div>` : ""}
+        ${(a.productos || []).length ? `<div class="aa-sec"><h5>Productos y versiones afectadas</h5><table class="t"><tbody>${a.productos.slice(0, 40).map((p) => `<tr><td>${esc(p.p)}</td><td class="muted" style="font-size:12px">${esc(p.v || "")}</td></tr>`).join("")}</tbody></table>${a.productos.length > 40 ? `<div class="dim" style="font-size:12px;padding:4px 10px">… y ${a.productos.length - 40} más en la alerta original</div>` : ""}</div>` : ""}
+        ${(a.cves || []).length ? `<div class="aa-sec"><h5>CVE (los más graves primero)</h5><div class="objs">${a.cves.slice(0, 40).map((c) => `<span class="mono" ${(a.kev || []).includes(c.id) ? 'style="border-color:var(--s4);color:#ff9fa8" title="En el catálogo KEV de CISA: explotada activamente"' : ""}>${esc(c.id)}${c.cvss != null ? ` · ${c.cvss}` : ""}${(a.kev || []).includes(c.id) ? " · KEV" : ""}</span>`).join("")}${a.n_cves > 40 ? `<span class="dim">… y ${fmtNum(a.n_cves - 40)} más</span>` : ""}</div></div>` : ""}
+        <div class="aa-sec"><a class="btn peq" href="${esc(a.link)}" target="_blank" rel="noopener noreferrer">Ver la alerta original en csirt.gob.cl ↗</a></div>
+      </details></div>`;
+  }
+  function renderAnci() {
+    const s = $("#t-anci"), c = anci();
+    if (!c) {
+      s.innerHTML = `<div class="vacio">${est.modo === "vivo" || V.vivo.conectado ? "Leyendo las alertas del CSIRT Nacional… (la primera lectura trae el historial y toma un par de minutos)" : "Con el servicio SAURON en vivo, esta pestaña trae cada alerta de vulnerabilidad del CSIRT Nacional (ANCI) apenas se publica y la cruza con lo que tenemos: sistemas operativos del AD, FortiGate, software real de los servidores Linux, Bitdefender y Microsoft 365."}</div>`;
+      return;
+    }
+    const r = c.resumen;
+    const lista = c.alertas.filter((a) => (anciFiltro.tipo === "vul" ? a.tipo === "Vulnerabilidad" : anciFiltro.tipo === "fraude" ? a.tipo !== "Vulnerabilidad" : true) && (!anciFiltro.soloNos || anciFiltro.tipo === "fraude" || a.afecta.length));
+    const pend = anciPendientes(c);
+    const prev = $$("#t-anci .alerta-anci");
+    const abiertas = new Set($$("#t-anci .alerta-anci details[open]").map((d) => d.closest(".alerta-anci").dataset.cod));
+    const kpi = (v, l, cls = "") => `<div class="kpi ${cls}"><div class="v">${v}</div><div class="l">${l}</div></div>`;
+    const grupos = { "Sistemas operativos (AD)": c.tecnologias.filter((t) => t.nivel === "específico"), "Software instalado en los Linux": c.tecnologias.filter((t) => t.nivel === "instalado"),
+      "Plataformas": c.tecnologias.filter((t) => t.nivel === "familia"), "Declarado en la configuración": c.tecnologias.filter((t) => t.nivel === "declarado") };
+    s.innerHTML = `
+      <div class="panel anci-cab"><div><h2 style="margin:0 0 6px">Alertas del CSIRT Nacional (ANCI), cruzadas con lo que tenemos</h2>
+        <div class="muted">SAURON revisa el canal público de alertas del CSIRT Nacional cada 30 minutos. Cada vulnerabilidad nueva se compara con el inventario real: sistemas operativos del Active Directory, la versión del FortiGate, el software instalado en los servidores Linux, Bitdefender, Microsoft 365 y lo declarado en la configuración.</div>
+        <div class="muted" style="font-size:12px;margin-top:6px">Última lectura ${hace(c.leido * 1000)} · fuente: <a href="https://www.csirt.gob.cl/alertas/" target="_blank" rel="noopener noreferrer">csirt.gob.cl/alertas</a>${r.kev_leido ? ` · explotación activa según el catálogo <a href="https://www.cisa.gov/known-exploited-vulnerabilities-catalog" target="_blank" rel="noopener noreferrer">KEV de CISA</a> (leído ${hace(r.kev_leido * 1000)})` : ""}</div></div></div>
+      <div class="kpis" style="margin-top:16px">
+        ${kpi(pend.length, "alertas que nos afectan sin cerrar (30 días)", pend.length ? "alerta" : "")}
+        ${kpi(r.criticas_30d, "críticas (CVSS 9 o más) que nos afectan · 30 días", r.criticas_30d ? "alerta" : "")}
+        ${kpi(r.explotadas_30d ?? "—", "que nos afectan y ya se explotan activamente (CISA KEV)", r.explotadas_30d ? "alerta" : "")}
+        ${kpi(r.recientes_30d, "vulnerabilidades publicadas · 30 días")}
+        ${kpi(r.campanas_30d, "campañas fraudulentas y de phishing · 30 días")}
+      </div>
+      <div class="dos anci-cuerpo" style="margin-top:16px">
+        <div class="panel"><h3>Alertas <span style="flex:1"></span>
+          <span class="seg">${[["vul", "Vulnerabilidades"], ["fraude", "Campañas"], ["todas", "Todas"]].map(([k, l]) => `<button class="${anciFiltro.tipo === k ? "on" : ""}" data-at="${k}">${l}</button>`).join("")}</span>
+          <label class="muted" style="font-size:12.5px;margin-left:10px"><input type="checkbox" id="aSoloNos" ${anciFiltro.soloNos ? "checked" : ""}> solo las que nos afectan</label></h3>
+          <div class="anci-lista">${lista.map((a, i) => htmlAlerta(a, prev.length ? abiertas.has(a.cod) : i === 0 && a.afecta.length > 0)).join("") || `<div class="vacio" style="padding:30px">Nada con este filtro.</div>`}</div></div>
+        <div class="panel"><h3>Lo que tenemos (inventario usado para el cruce)</h3><div class="anci-tec">
+          ${Object.entries(grupos).filter(([, v]) => v.length).map(([k, v]) => `<h5>${esc(k)}</h5><div class="objs">${v.map((t) => `<span>${esc(t.tec)} <b>${fmtNum(t.n)}</b></span>`).join("")}</div>`).join("")}
+          ${c.fortios ? `<h5>FortiGate</h5><div class="objs"><span>FortiOS <b>${esc(c.fortios)}</b></span></div>` : ""}
+          <div class="muted" style="font-size:12px;margin-top:10px">Para sumar lo que SAURON no ve solo (SQL Server, SAP, navegadores, Office, VMware…), decláralo en <span class="mono">fuentes.csirt.tecnologias</span> del config.</div>
+        </div></div>
+      </div>`;
+    $$(".seg [data-at]", s).forEach((b) => (b.onclick = () => { anciFiltro.tipo = b.dataset.at; renderAnci(); }));
+    $("#aSoloNos").onchange = (e) => { anciFiltro.soloNos = e.target.checked; renderAnci(); };
+    $$(".aa-est", s).forEach((sel) => (sel.onchange = () => { anciEstado.estados[sel.dataset.cod] = sel.value; guardarLS(LS_ANCI, anciEstado); pintarBadgeAnci(); renderAnci(); toast(`${sel.dataset.cod}: ${sel.value}`); }));
+  }
+  function irAlertaAnci(cod) {
+    anciFiltro.tipo = "todas"; anciFiltro.soloNos = false;
+    irTab("anci");
+    const el = $(`#t-anci .alerta-anci[data-cod="${CSS.escape(cod)}"]`);
+    if (el) { const d = $("details", el); if (d) d.open = true; el.scrollIntoView({ block: "center" }); el.classList.add("destello"); setTimeout(() => el.classList.remove("destello"), 2200); }
+  }
+
   // ================================================================== ficha de cualquier entidad (buscador, equipos, postura, eventos)
   const fg = { e: null, ev: [] };
   function entidadDe(t, v) {
@@ -1003,6 +1106,8 @@
       if ([h.titulo, h.detalle, ...(h.objetos || [])].join(" ").toLowerCase().includes(q)) r.hall.push(h);
     }
     r.hall.sort((a, b) => b.sev - a.sev);
+    r.anci = ((anci() || {}).alertas || []).filter((a) => [a.cod, a.titulo, ...(a.cves || []).map((c) => c.id), ...(a.productos || []).map((p) => p.p), ...(a.etiquetas || [])].join(" ").toLowerCase().includes(q))
+      .sort((a, b) => (b.afecta.length > 0) - (a.afecta.length > 0) || b.ts - a.ts);
     let n = 0;
     for (const e of est.eventos) if ((e.raw || "").toLowerCase().includes(q) || ipsPorNombre.has(e.srcip) || ipsPorNombre.has(e.dstip)) n++;
     r.nEv = n;
@@ -1041,6 +1146,7 @@
     html += sec("Equipos y direcciones IP", grupo(["host", "ip"]), 8, filaEnt);
     html += sec("Incidentes", L.inc.map((inc) => ({ tipo: "inc", id: inc.id, inc })), 5, ({ inc }, i) => { return `<div class="q-it" data-qi="${i}" role="option"><span class="q-ic"><span class="chip s${inc.banda.sev}" style="font-size:10.5px;padding:0 6px">${inc.score}</span></span><span class="q-tx"><b>${esc(inc.titulo)}</b><span class="q-sub">${fmtFecha(inc.ts).slice(0, 16)} · ${inc.detecciones.length} det. · ${esc(tri(inc.id).estado)}</span></span><span class="q-tipo">Incidente</span></div>`; });
     html += sec("Postura", L.hall.map((h) => ({ tipo: "hall", h })), 4, ({ h }, i) => { return `<div class="q-it" data-qi="${i}" role="option"><span class="q-ic"><span class="chip s${h.sev}" style="font-size:10.5px;padding:0 6px">${V.SEV[h.sev]}</span></span><span class="q-tx"><b>${esc(h.titulo)}</b><span class="q-sub">${esc(h.origen)}</span></span><span class="q-tipo">Hallazgo</span></div>`; });
+    html += sec("Alertas de la ANCI", (L.anci || []).map((a) => ({ tipo: "anci", a })), 4, ({ a }, i) => `<div class="q-it" data-qi="${i}" role="option"><span class="q-ic">${a.cvss != null ? `<span class="chip s${a.cvss >= 9 ? 4 : 3}" style="font-size:10.5px;padding:0 6px">${a.cvss}</span>` : "📣"}</span><span class="q-tx"><b>${esc(a.cod)} · ${esc(a.titulo)}</b><span class="q-sub">${fechaCorta(a.ts)} · ${a.afecta.length ? "nos afecta: " + esc(a.afecta.map((x) => x.tec).join(", ")) : "no calza con el inventario"} · ${esc(estAnci(a.cod))}</span></span><span class="q-tipo">ANCI</span></div>`);
     html += sec("Dominios", grupo("dominio"), 4, filaEnt);
     items.push({ tipo: "ev" });
     html += `<div class="q-sec">Eventos</div><div class="q-it" data-qi="${items.length - 1}" role="option"><span class="q-ic">🔎</span><span class="q-tx"><b>Buscar «${esc(q)}» en los eventos</b><span class="q-sub">${fmtNum(L.nEv)} coincidencia(s) en ${fmtNum(est.eventos.length)} eventos</span></span><span class="q-tipo">↵</span></div>`;
@@ -1069,6 +1175,7 @@
       if (el) { el.scrollIntoView({ block: "center" }); el.classList.add("destello"); const d = $("details", el); if (d) d.open = true; setTimeout(() => el.classList.remove("destello"), 2200); }
       return;
     }
+    if (x.tipo === "anci") return irAlertaAnci(x.a.cod);
     if (x.tipo === "ev") { irTab("eventos"); const f = $("#fTexto"); if (f) { f.value = q; filtrarEventos(); f.focus(); } }
   }
   function alEscribir() {
@@ -1330,7 +1437,7 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
   }
 
   // ================================================================== tiempo real
-  const COLOR_FUENTE = { fortigate: "#e8743b", dc: "#f2777f", ad: "#c7a3d6", linux: "#8cc7a8", bitdefender: "#d9a441", entra: "#9db4cc", syslog: "#a8a0a8" };
+  const COLOR_FUENTE = { fortigate: "#e8743b", dc: "#f2777f", ad: "#c7a3d6", linux: "#8cc7a8", bitdefender: "#d9a441", entra: "#9db4cc", syslog: "#a8a0a8", csirt: "#ff8a5c" };
   const ventanaVivo = () => Number(cfgUsuario.ventanaVivoH) || 6;
   const hace = (ms) => { const s = Math.round((Date.now() - ms) / 1000); return s < 60 ? `hace ${s} s` : s < 3600 ? `hace ${Math.round(s / 60)} min` : `hace ${Math.round(s / 3600)} h`; };
   function alLlegarEventos(lotes) {
@@ -1364,7 +1471,13 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
     V.vivo.onEventos = alLlegarEventos;
     V.vivo.onEstado = () => { pintarVivo(); if (est.tab === "vivo") renderVivo(); };
     V.vivo.onNombres = () => { if (est.modo === "vivo") programarVivo(); };
-    V.vivo.onInventario = () => { if (priv.activo) construirMascara(); pintarVivo(); if (est.tab === "postura") renderPostura(); if (est.tab === "vivo") renderVivo(); };
+    V.vivo.onInventario = () => {
+      if (priv.activo) construirMascara();
+      pintarVivo(); pintarBadgeAnci(); avisarAnciNuevas();
+      if (est.tab === "postura") renderPostura();
+      if (est.tab === "vivo") renderVivo();
+      if (est.tab === "anci" && document.activeElement.tagName !== "SELECT") renderAnci();
+    };
   }
   function iniciarVivo(irA) {
     est.modo = "vivo";
@@ -1447,12 +1560,19 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
           ${incs.length ? incs.map((i) => `<div class="inc-mini" data-id="${esc(i.id)}">${V.anillo(i.score, i.banda.sev, 40)}<div><b>${esc(i.titulo)}</b><div class="muted" style="font-size:12px">${fmtFecha(i.ts).slice(11, 16)} → ${fmtFecha(i.tsFin).slice(11, 16)} · ${i.detecciones.length} det. · ${i.fuentes.map(esc).join(", ")}</div></div></div>`).join("")
           : `<div class="vacio" style="padding:30px">Sin incidentes en la ventana actual.</div>`}</div>
       </div>
+      ${(() => { // alertas de la ANCI que nos afectan
+        const c = anci(); if (!c) return "";
+        const pend = anciPendientes(c).slice(0, 4);
+        return `<div class="panel" style="margin-top:16px"><h3>Alertas de la ANCI que nos afectan <span class="muted" style="font-weight:400;font-size:12.5px">· últimos 30 días, sin cerrar</span><span style="flex:1"></span><button class="btn peq" data-ir="anci">Ver todas</button></h3>
+          ${pend.length ? pend.map((a) => `<div class="inc-mini" data-anci="${esc(a.cod)}">${chipCVSS(a.cvss) || '<span class="chip">s/CVSS</span>'}<div><b>${esc(a.cod)} · ${esc(a.titulo)}</b><div class="muted" style="font-size:12px">${(a.kev || []).length ? '<b style="color:#ff9fa8">explotada activamente</b> · ' : ""}${fechaCorta(a.ts)} · nos afecta: ${esc(a.afecta.map((x) => `${x.tec} (${x.n})`).join(", "))} · ${esc(estAnci(a.cod))}</div></div></div>`).join("")
+            : `<div class="vacio" style="padding:24px">Ninguna alerta pendiente que nos afecte. Última lectura del CSIRT ${hace(c.leido * 1000)}.</div>`}</div>`;
+      })()}
       <div class="dos" style="margin-top:16px">
         <div class="panel"><h3>Últimas detecciones</h3>${dets.length ? `<div class="tl">${dets.map((d) => `<div class="tl-item"><div class="h">${fmtHora(d.ts)}</div><div class="dot" style="background:var(--s${d.sev})"></div><div><div class="ti">${esc(d.titulo)}</div><div class="rs">${esc(d.resumen).slice(0, 180)}</div></div></div>`).join("")}</div>` : `<div class="vacio" style="padding:30px">Sin detecciones todavía.</div>`}</div>
         <div class="panel"><h3>Eventos recientes</h3><div class="ticker">${ultimos.map((x) => `<div class="tk"><span class="mono dim">${fmtHora(x.ts)}</span><span class="chip">${esc(x.fuente)}</span><span class="${x.accion === "falla" || x.accion === "bloqueo" ? "err" : ""}">${esc(x.tipo)}${x.accion && x.accion !== "info" ? " · " + esc(x.accion) : ""}</span><span>${esc(x.usuario || "")}</span><span class="mono dim">${esc(x.srcip || x.srcHost || "")}${x.dstip ? " → " + esc(x.dstip) : ""}</span><span class="dim tk-d">${esc(x.detalle).slice(0, 90)}</span></div>`).join("")}</div></div>
       </div>`;
     $$("[data-ir]", s).forEach((b) => (b.onclick = () => irTab(b.dataset.ir)));
-    $$(".inc-mini", s).forEach((c) => (c.onclick = () => { est.sel = c.dataset.id; irTab("incidentes"); }));
+    $$(".inc-mini", s).forEach((c) => (c.onclick = () => { if (c.dataset.anci) return irAlertaAnci(c.dataset.anci); est.sel = c.dataset.id; irTab("incidentes"); }));
   }
   // ------------------------------------------------------------------ postura
   function notaPostura(hall) {
@@ -1536,6 +1656,8 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
       x: "Ctrl+K (o /) busca en todo a la vez: cuentas, equipos, direcciones IP, incidentes, hallazgos y eventos. Cada resultado abre su ficha completa: quién es en el Active Directory, qué PC usa, en qué incidentes aparece y todo lo que hizo en el dominio, en los servidores y en el Linux. Aquí, la cuenta svc_backup." },
     { t: "Esto no es solo una demo: la red en vivo", vivo: true, go: () => { if (V.vivo.conectado || est.modoPrevio === "vivo") { volverVivoDesdeTour(); } else irTab("vivo"); }, sel: () => $(".fuentes-grid") || $("#t-vivo .panel"),
       x: () => V.vivo.conectado ? "SAURON está leyendo ahora mismo el FortiGate, los controladores de dominio, el Active Directory, los servidores Linux, Bitdefender y Entra ID, en solo lectura. Los nombres de las personas quedan ocultos para proyectar (botón ◐ Privacidad)." : "Con el servicio SAURON corriendo en la red, esta vista muestra en tiempo real el FortiGate, los controladores de dominio, el AD, los servidores Linux, Bitdefender y Entra ID." },
+    { t: "Alertas de la ANCI, cruzadas con lo que tenemos", vivo: true, go: () => irTab("anci"), sel: () => $(".anci-cuerpo") || $("#t-anci .vacio"),
+      x: "Cada vez que el CSIRT Nacional publica una vulnerabilidad, SAURON la lee sola y la compara con nuestro inventario real: las versiones de Windows del Active Directory, el FortiOS del firewall, el software instalado en cada servidor Linux, Bitdefender y Microsoft 365. Responde la pregunta que importa: ¿nos afecta y a qué equipos? Si nos afecta, avisa en pantalla y queda pendiente hasta que se marque como parchada." },
     { t: "Postura: cómo estamos hoy", vivo: true, go: () => irTab("postura"), sel: () => $(".postura-cab") || $("#t-postura .vacio"),
       x: "La postura revisa el Active Directory, Entra ID y Bitdefender buscando lo que un atacante aprovecharía: administradores de más, claves que no vencen, cuentas olvidadas, sistemas sin soporte. Cada hallazgo trae qué hacer, y la nota sube a medida que se corrigen." },
     { t: "Sin servidores, sin licencias, sin sacar datos", vivo: true, go: () => irTab("evidencias"), sel: () => $(".zona"),

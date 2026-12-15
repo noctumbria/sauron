@@ -443,3 +443,32 @@ nav.tabs button.on { border-bottom-color: var(--accent); }
 .hallazgo.destello { animation: destello 2s ease-out; }
 @keyframes destello { 0%, 30% { box-shadow: 0 0 0 2px var(--accent); } 100% { box-shadow: none; } }
 @media (max-width: 1000px) { nav.tabs { flex-wrap: wrap; overflow: visible; } .buscador { order: -1; width: 100%; margin: 8px 0 4px; } }
+
+/* ---------- alertas del CSIRT Nacional (ANCI) ---------- */
+.anci-cab { padding: 18px 20px; }
+.anci-cab a { color: var(--accent2); }
+.anci-cuerpo { grid-template-columns: minmax(0, 2.2fr) minmax(280px, 1fr); align-items: start; }
+.anci-lista { display: flex; flex-direction: column; gap: 10px; padding: 0 16px 16px; }
+.alerta-anci { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; background: var(--panel); }
+.alerta-anci.nos { border-left: 3px solid var(--s3); }
+.alerta-anci.cerrada { opacity: .55; }
+.alerta-anci.destello { animation: destello 2s ease-out; }
+.aa-cab { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.aa-cod { color: var(--accent2); font-size: 12.5px; }
+.aa-tit { flex: 1 1 320px; min-width: 0; }
+.aa-est { background: var(--panel2); color: var(--text); border: 1px solid var(--line2); border-radius: 6px; padding: 3px 6px; font: inherit; font-size: 12.5px; }
+.aa-nos { margin-top: 8px; font-size: 13px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.aa-res { margin-top: 6px; font-size: 12.5px; }
+.alerta-anci details { margin-top: 8px; }
+.alerta-anci summary { cursor: pointer; color: var(--muted); font-size: 12.5px; }
+.aa-sec { margin-top: 10px; }
+.aa-sec h5 { margin: 0 0 6px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.aa-act { margin-bottom: 8px; }
+.aa-act .objs { padding: 4px 0 0; max-height: 120px; overflow: auto; }
+.anci-tec { padding: 0 16px 16px; }
+.anci-tec h5 { margin: 12px 0 6px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.anci-tec .objs { padding: 0; }
+.seg { display: inline-flex; border: 1px solid var(--line2); border-radius: 7px; overflow: hidden; }
+.seg button { background: none; border: 0; color: var(--muted); padding: 4px 10px; font: inherit; font-size: 12.5px; cursor: pointer; }
+.seg button.on { background: rgba(214, 48, 63, .2); color: var(--text); }
+@media (max-width: 1200px) { .anci-cuerpo { grid-template-columns: 1fr; } }

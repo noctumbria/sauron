@@ -22,8 +22,10 @@ Requiere Python 3.9+; para los controladores de dominio, `pip install pywinrm`.
 import argparse
 import base64
 import collections
+import email.utils
 import gzip
 import hashlib
+import html
 import json
 import os
 import re
@@ -38,8 +40,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from xml.etree import ElementTree as ET
 
-VERSION = "2.2"
+VERSION = "2.3"
 CASA = os.path.join(os.path.expanduser("~"), ".sauron")
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ORIGENES_BASE = ["https://noctumbria.github.io", "null", "http://127.0.0.1", "http://localhost"]
@@ -345,7 +348,10 @@ class FortiGate(Fuente):
             return
         self.dhcp_t = ahora()
         try:
-            res = self._get("/api/v2/monitor/system/dhcp").get("results") or []
+            j = self._get("/api/v2/monitor/system/dhcp")
+            res = j.get("results") or []
+            if j.get("version"):
+                self.srv.fichas["fortigate_version"] = {"version": str(j["version"]).lstrip("v"), "build": j.get("build"), "serie": j.get("serial")}
         except Exception as e:
             log(f"FortiGate: no se pudieron leer las concesiones DHCP ({e})")
             return
@@ -771,7 +777,32 @@ class Linux(Fuente):
             self.estado["error"] = "; ".join(errores)
             if len(errores) == len(self.cfg["servidores"]):
                 raise RuntimeError(self.estado["error"])
+        if self.cfg.get("paquetes", True) and ahora() - getattr(self, "paquetes_t", 0) > float(self.cfg.get("paquetes_cada_h", 6)) * 3600:
+            self.paquetes_t = ahora()
+            self.leer_paquetes()
         return [("linux", lineas)]
+
+    def leer_paquetes(self):
+        """Software instalado en cada servidor (dpkg o rpm, sin sudo): sirve para cruzar las alertas del CSIRT con versiones reales."""
+        cmd_rem = ("grep -h '^PRETTY_NAME=' /etc/os-release 2>/dev/null; echo '--'; "
+                   "dpkg-query -W -f='${Package}\\t${Version}\\n' 2>/dev/null || rpm -qa --qf '%{NAME}\\t%{VERSION}\\n' 2>/dev/null")
+        inv = self.srv.fichas.setdefault("linux_paquetes", {})
+        for s in self.cfg["servidores"]:
+            cmd = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=accept-new", "-p", str(s.get("puerto", 22)),
+                   "-i", os.path.expanduser(self.cfg["llave"]), f"{self.cfg['usuario']}@{s['host']}", cmd_rem]
+            try:
+                r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90, creationflags=SIN_VENTANA)
+                cab, _, cuerpo = r.stdout.partition("--")
+                pk = {}
+                for l in cuerpo.splitlines():
+                    if "\t" in l:
+                        n, v = l.split("\t", 1)
+                        pk[n.strip()] = v.strip()
+                if pk:
+                    so = re.search(r'PRETTY_NAME="?([^"\n]+)', cab)
+                    inv[s.get("nombre") or s["host"]] = {"ip": s["host"], "so": so.group(1) if so else "", "pk": pk, "leido": ahora()}
+            except Exception as e:
+                log(f"Linux: no se pudo leer el software de {s.get('nombre') or s['host']} ({e})")
 
 
 # ---------------------------------------------------------------------- Bitdefender GravityZone
@@ -1112,6 +1143,296 @@ class VirusTotal:
         return out
 
 
+
+# ---------------------------------------------------------------------- CSIRT Nacional / ANCI: alertas públicas de vulnerabilidades
+RE_COD_ALERTA = re.compile(r"\b([A-Z]{3}\d{2}-\d{5})\b")
+TIPOS_ALERTA = {"AVC": "Vulnerabilidad", "VSA": "Vulnerabilidad", "ACF": "Campaña fraudulenta", "AFD": "Filtración de datos", "AMV": "Malware", "IOC": "Indicadores de compromiso"}
+# Familias que SAURON reconoce solo, desde el inventario (patrón sobre el texto de la alerta -> qué activos toca)
+FAMILIAS = [  # (nombre, patrón, fuente, exclusión sobre el título)
+    ("Fortinet FortiGate", r"\bforti(os|gate|proxy|manager|analyzer)\b", "fortigate", None),
+    ("FortiClient (VPN SSL)", r"\bforticlient\b", "fortigate", None),
+    ("Active Directory", r"active directory|\bkerberos\b|\bnetlogon\b|domain controller|controlador de dominio", "dc", None),
+    ("Microsoft 365", r"microsoft 365|office 365|exchange online|\bentra\b|azure ad|sharepoint online|\bteams\b|\boutlook\b", "entra", None),
+    ("Bitdefender", r"\bbitdefender\b|gravityzone", "bitdefender", None),
+    ("Linux (servidores)", r"\bdebian\b|\blinux kernel\b|\bkernel de linux\b|\bopenssh\b|\bsudo\b|\bglibc\b|\bsystemd\b", "linux", r"microsoft|windows"),
+]
+# Software de los servidores Linux (dpkg/rpm) -> patrón en el texto de la alerta
+PAQUETES = [
+    ("nginx", r"\bnginx\b", r"^nginx(-core|-full|-light|-extras)?$"), ("Apache HTTP Server", r"\bapache http|\bapache2\b|\bhttpd\b", r"^(apache2|httpd)$"),
+    ("PHP", r"\bphp\b", r"^php\d+\.\d+(-fpm|-cli|-common)?$"), ("OpenSSH", r"\bopenssh\b", r"^openssh-server$"),
+    ("OpenSSL", r"\bopenssl\b", r"^openssl$"), ("sudo", r"\bsudo\b", r"^sudo$"), ("Docker", r"\bdocker\b", r"^(docker-ce|docker\.io|docker-engine)$"),
+    ("PostgreSQL", r"\bpostgre(s|sql)\b", r"^postgresql-\d+$"), ("MySQL / MariaDB", r"\bmysql\b|\bmariadb\b", r"^(mariadb-server|mysql-server)(-\d.*)?$"),
+    ("Samba", r"\bsamba\b", r"^samba$"), ("Kernel de Linux", r"linux kernel|kernel de linux|kernel linux", r"^linux-image-\d"),
+    ("glibc", r"\bglibc\b", r"^libc6$"), ("Node.js", r"\bnode\.?js\b", r"^nodejs$"), ("Redis", r"\bredis\b", r"^redis-server$"),
+    ("Java (OpenJDK)", r"\bjava\b|\bopenjdk\b", r"^openjdk-\d+-j(re|dk)(-headless)?$"), ("Postfix", r"\bpostfix\b", r"^postfix$"),
+    ("Exim", r"\bexim\b", r"^exim4(-daemon.*)?$"), ("BIND", r"\bbind ?9\b|\bisc bind\b", r"^bind9$"), ("curl", r"\bcurl\b|\blibcurl\b", r"^curl$"),
+    ("systemd", r"\bsystemd\b", r"^systemd$"), ("Grafana", r"\bgrafana\b", r"^grafana"), ("Apache Tomcat", r"\btomcat\b", r"^tomcat\d+$"),
+    ("Git", r"\bgit\b", r"^git$"), ("Squid", r"\bsquid\b", r"^squid$"), ("vsftpd / ProFTPD", r"\bvsftpd\b|\bproftpd\b", r"^(vsftpd|proftpd.*)$"),
+]
+
+
+def _limpiar(t):
+    t = re.sub(r"<!\[CDATA\[|\]\]>", " ", t or "")
+    t = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", t))).strip()
+    return re.sub(r"^[\]>\s]+|[\s\]>]+$", "", t)
+
+
+class Csirt(Fuente):
+    """Alertas del CSIRT Nacional (ANCI): RSS público + página de cada alerta (CVE, CVSS, productos y versiones).
+    Cruza cada alerta con el inventario real (sistemas operativos del AD, FortiGate, Linux, Bitdefender, M365 y las
+    tecnologías declaradas en el config) para decir si nos afecta y a qué equipos. Solo lee páginas públicas."""
+    nombre = "CSIRT Nacional (ANCI)"
+    BASE = "https://www.csirt.gob.cl"
+
+    def preparar(self):
+        self.cada_rss = float(self.cfg.get("cada_min", 30)) * 60
+        self.cada = 120  # el cruce con el inventario se recalcula seguido (el AD y los paquetes Linux llegan después)
+        self.rss_t = ahora() - self.cada_rss + 75  # primera lectura del RSS a los 75 s, con el inventario ya cargado
+        self.archivo = os.path.join(CASA, "estado", "csirt.json")
+        self.alertas = {}
+        if os.path.exists(self.archivo):
+            with open(self.archivo, encoding="utf-8") as fh:
+                self.alertas = json.load(fh).get("alertas", {})
+        self.historial_hecho = bool(self.alertas)
+        self.kev_archivo = os.path.join(CASA, "estado", "kev.json")
+        self.kev, self.kev_t = {}, 0
+        if os.path.exists(self.kev_archivo):
+            with open(self.kev_archivo, encoding="utf-8") as fh:
+                d = json.load(fh)
+            self.kev, self.kev_t = d.get("cves", {}), d.get("leido", 0)
+        self.publicar()
+        self.estado["detalle"] = f"Alertas públicas del CSIRT Nacional, cruzadas con el inventario y con el catálogo KEV de CISA (cada {int(self.cada_rss / 60)} min)"
+
+    def _get(self, ruta):
+        u = ruta if ruta.startswith("http") else self.BASE + ruta
+        u = re.sub(r"^http://(www\.)?csirt\.gob\.cl", self.BASE, u)
+        r = urllib.request.Request(u, headers={"User-Agent": f"SAURON/{VERSION} (lector de alertas publicas del CSIRT)"})
+        with urllib.request.urlopen(r, timeout=30) as x:
+            return x.read().decode("utf-8", "replace")
+
+    def detalle(self, cod):
+        """Página de una alerta: CVE con CVSS, productos con versiones, etiquetas y fecha."""
+        p = self._get(f"/alertas/{cod.lower()}/")
+        out = {"cves": [], "productos": [], "etiquetas": []}
+        for tabla in re.findall(r"<table.*?</table>", p, re.S | re.I):
+            cab = [_limpiar(h).lower() for h in re.findall(r"<th[^>]*>(.*?)</th>", tabla, re.S | re.I)]
+            filas = [[_limpiar(c) for c in re.findall(r"<td[^>]*>(.*?)</td>", f, re.S | re.I)] for f in re.findall(r"<tr[^>]*>(.*?)</tr>", tabla, re.S | re.I)]
+            filas = [f for f in filas if f]
+            if "cvss" in cab and cab and cab[0] in ("id", "cve"):
+                for f in filas:
+                    if re.match(r"CVE-\d{4}-\d+", f[0] or ""):
+                        try:
+                            cv = float(f[cab.index("cvss")].replace(",", ".")) if len(f) > cab.index("cvss") and f[cab.index("cvss")] else None
+                        except ValueError:
+                            cv = None
+                        out["cves"].append({"id": f[0], "cvss": cv})
+            elif "producto" in cab:
+                iv = cab.index("versiones") if "versiones" in cab else None
+                for f in filas:
+                    if f[0]:
+                        out["productos"].append({"p": f[0][:120], "v": (f[iv][:300] if iv is not None and len(f) > iv else "")})
+        out["etiquetas"] = sorted({_limpiar(t) for t in re.findall(r'<a[^>]+\?tags=[^"]*"[^>]*>(.*?)</a>', p, re.S | re.I)} - {""})[:40]
+        m = re.search(r"(\d{1,2}) de (\w+) de (\d{4}) a las (\d{1,2}):(\d{2})", p)
+        if m:
+            out["fecha_local"] = m.group(0)
+        return out
+
+    def leer_rss(self):
+        x = self._get("/rss/alertas")
+        raiz = ET.fromstring(x.encode("utf-8"))
+        res = []
+        for it in raiz.findall("./channel/item"):
+            link = it.findtext("link") or ""
+            m = re.search(r"/alertas/([a-z]{3}\d{2}-\d{5})/", link)
+            if not m:
+                continue
+            try:
+                ts = email.utils.parsedate_to_datetime(it.findtext("pubDate")).timestamp()
+            except Exception:
+                ts = ahora()
+            res.append({"cod": m.group(1).upper(), "titulo": _limpiar(it.findtext("title")), "ts": ts, "link": link.replace("http://", "https://"),
+                        "resumen": _limpiar(it.findtext("description"))[:600], "categorias": [_limpiar(c.text) for c in it.findall("category") if c.text][:30]})
+        return res
+
+    def alerta_de_pagina(self, cod):
+        """Para el historial: arma la alerta solo desde su página (sin RSS)."""
+        p = self._get(f"/alertas/{cod.lower()}/")
+        tit = re.search(r"<h1[^>]*>(.*?)</h1>", p, re.S | re.I)
+        m = re.search(r"(\d{1,2}) de (\w+) de (\d{4}) a las (\d{1,2}):(\d{2})", p)
+        meses = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
+        ts = ahora()
+        if m and m.group(2).lower() in meses:
+            ts = time.mktime((int(m.group(3)), meses.index(m.group(2).lower()) + 1, int(m.group(1)), int(m.group(4)), int(m.group(5)), 0, 0, 0, -1))
+        desc = re.search(r'<meta[^>]+name="description"[^>]+content="([^"]*)"', p, re.I)
+        return {"cod": cod.upper(), "titulo": _limpiar(tit.group(1)) if tit else cod.upper(), "ts": ts, "link": f"{self.BASE}/alertas/{cod.lower()}/",
+                "resumen": _limpiar(desc.group(1))[:600] if desc else "", "categorias": []}
+
+    def leer_kev(self):
+        """Catálogo CISA KEV: CVE que se están explotando de verdad (público, una vez al día)."""
+        if not self.cfg.get("kev", True) or ahora() - self.kev_t < 86400:
+            return
+        try:
+            r = urllib.request.Request("https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json",
+                                       headers={"User-Agent": f"SAURON/{VERSION}"})
+            with urllib.request.urlopen(r, timeout=60) as x:
+                d = json.load(x)
+            self.kev = {v["cveID"]: {"f": v.get("dateAdded"), "r": v.get("knownRansomwareCampaignUse") == "Known", "p": f"{v.get('vendorProject', '')} {v.get('product', '')}".strip()}
+                        for v in d.get("vulnerabilities") or [] if v.get("cveID")}
+            self.kev_t = ahora()
+            with open(self.kev_archivo, "w", encoding="utf-8") as fh:
+                json.dump({"leido": self.kev_t, "cves": self.kev}, fh)
+        except Exception as e:
+            self.kev_t = ahora() - 86400 + 3600  # reintenta en una hora
+            log(f"CSIRT: no se pudo leer el catálogo KEV de CISA ({e})")
+
+    def ciclo(self):
+        self.leer_kev()
+        if ahora() - self.rss_t < self.cada_rss:
+            self.publicar()
+            return []
+        self.rss_t = ahora()
+        nuevas = []
+        for a in self.leer_rss():
+            if a["cod"] not in self.alertas:
+                nuevas.append(a)
+        # Historial inicial: el RSS trae solo 10; los códigos son correlativos, así que se piden hacia atrás (de a poco)
+        if not self.historial_hecho:
+            cods = [a["cod"] for a in nuevas] + list(self.alertas)
+            for pref in ("AVC",):
+                nums = [int(c[-5:]) for c in cods if c.startswith(pref)]
+                if not nums:
+                    continue
+                anio = next(c[3:5] for c in cods if c.startswith(pref))
+                for n in range(max(nums) - 1, max(0, max(nums) - int(self.cfg.get("historia", 40))), -1):
+                    cod = f"{pref}{anio}-{n:05d}"
+                    if cod in self.alertas or any(a["cod"] == cod for a in nuevas):
+                        continue
+                    try:
+                        nuevas.append(self.alerta_de_pagina(cod))
+                    except urllib.error.HTTPError:
+                        pass
+                    except Exception as e:
+                        log(f"CSIRT: {cod}: {e}")
+                    time.sleep(1.2)
+        for a in nuevas:
+            a["tipo"] = TIPOS_ALERTA.get(a["cod"][:3], "Alerta")
+            if a["tipo"] == "Vulnerabilidad":
+                try:
+                    a.update(self.detalle(a["cod"]))
+                    time.sleep(1.2)
+                except Exception as e:
+                    a["error"] = str(e)[:120]
+            a["visto"] = ahora()
+            self.alertas[a["cod"]] = a
+        self.historial_hecho = True
+        # se guardan las de los últimos 180 días
+        limite = ahora() - 180 * 86400
+        self.alertas = {k: v for k, v in self.alertas.items() if v.get("ts", 0) >= limite}
+        os.makedirs(os.path.dirname(self.archivo), exist_ok=True)
+        with open(self.archivo, "w", encoding="utf-8") as fh:
+            json.dump({"alertas": self.alertas}, fh)
+        self.publicar()
+        # cada alerta nueva que nos afecta entra también al flujo de eventos (formato inventario)
+        cambios = []
+        t = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+        for a in nuevas:
+            x = self.cruce.get(a["cod"]) or {}
+            if x.get("afecta") and ahora() - a.get("ts", 0) < 7 * 86400:
+                cambios.append({"Origen": "CSIRT", "Cambio": "alerta-anci", "TimeCreated": t, "Cuenta": "", "Host": "",
+                                "Detalle": f"{a['cod']} {a['titulo']} · afecta a: {', '.join(z['tec'] for z in x['afecta'])}" + (f" · CVSS máx. {x['cvss']}" if x.get("cvss") else "")
+                                + (f" · {len(x['kev'])} CVE explotado(s) activamente (CISA KEV)" if x.get("kev") else "")})
+        return [("inventario", cambios)] if cambios else []
+
+    def tecnologias(self):
+        """Lo que tenemos, sacado del inventario real + lo que se declara en el config (SQL Server, SAP, PHP…)."""
+        tec = []
+        ad = self.srv.fichas.get("ad") or {}
+        eq = [e for e in ad.get("equipos") or [] if not ((e.get("uac") or 0) & UAC_DESHABILITADA) and e.get("so")]
+        por_so = collections.defaultdict(list)
+        for e in eq:
+            so = e["so"]
+            m = re.search(r"windows (server )?(\d{4}|\d{1,2})(?: r2)?", so.lower())
+            clave = ("Windows Server " + m.group(2) + (" R2" if " r2" in so.lower() else "")) if m and m.group(1) else ("Windows " + m.group(2)) if m else so
+            por_so[clave].append(e["nombre"])
+        win = [n for k, v in por_so.items() if k.lower().startswith("windows") for n in v]
+        for k, v in sorted(por_so.items(), key=lambda x: -len(x[1])):
+            if k.lower().startswith("windows"):
+                pat = re.escape(k.lower()).replace(r"\ ", r"\s+")
+                tec.append({"tec": k, "re": pat, "activos": sorted(v), "nivel": "específico"})
+        if win:
+            tec.append({"tec": "Windows", "re": r"\bwindows\b|microsoft update tuesday|patch tuesday|\.net framework", "activos": sorted(win), "nivel": "familia",
+                        "solo_titulo": r"microsoft|windows|\.net"})  # «FortiClient para Windows» no es una alerta de Windows
+        dcs = sorted(e["nombre"] for e in eq if e.get("dc"))
+        fu = self.srv.cfg.get("fuentes") or {}
+        paq = self.srv.fichas.get("linux_paquetes") or {}
+        for nom, pat_t, re_pk in PAQUETES:  # software real de cada servidor Linux, con su versión
+            act = []
+            for srv_n, d in paq.items():
+                for pk, ver in d["pk"].items():
+                    if re.match(re_pk, pk):
+                        act.append(f"{srv_n} ({pk} {ver})")
+                        break
+            if act:
+                tec.append({"tec": nom, "re": pat_t, "activos": sorted(act), "nivel": "instalado", "excl": r"microsoft|windows"})
+        for nom, pat, fid, excl in FAMILIAS:
+            if not (fu.get(fid) or {}).get("activo") and not (fid == "dc" and dcs):
+                continue
+            if fid == "linux" and paq:  # con el software leído basta la distribución; OpenSSH, sudo, etc. van por paquete
+                pat = r"\bdebian\b|\bubuntu\b|\bred hat\b|\brhel\b"
+            act = {"fortigate": ["Equipos con FortiClient para la VPN SSL (probable)"] if "FortiClient" in nom else [f"FortiGate (FortiOS {(self.srv.fichas.get('fortigate_version') or {}).get('version', '?')})"], "dc": dcs,
+                   "entra": ["Tenant de Microsoft 365"], "bitdefender": [f"{len(self.srv.fichas.get('bitdefender') or [])} equipos con agente"],
+                   "linux": [f"{k} ({v['so']})" for k, v in paq.items()] or [s.get("nombre") or s.get("host") for s in (fu.get("linux") or {}).get("servidores") or []]}.get(fid, [])
+            t0 = {"tec": nom, "re": pat, "activos": act, "nivel": "familia", "excl": excl}
+            if fid == "linux":  # «Red Hat build of Keycloak» no es una alerta de la distribución
+                t0["solo_titulo"] = r"debian|ubuntu|red hat enterprise linux|\brhel\b|\blinux\b"
+            tec.append(t0)
+        for t in self.cfg.get("tecnologias") or []:  # declaradas: {"nombre", "patrones": [...], "activos": [...]}
+            pats = [p for p in t.get("patrones") or [t.get("nombre", "")] if p]
+            if pats:
+                tec.append({"tec": t.get("nombre") or pats[0], "re": "|".join(f"(?:{p})" for p in pats), "activos": t.get("activos") or [], "nivel": "declarado"})
+        return tec
+
+    def publicar(self):
+        tec = self.tecnologias() if hasattr(self, "alertas") else []
+        self.cruce = {}
+        lista = []
+        for a in sorted(self.alertas.values(), key=lambda x: -x.get("ts", 0)):
+            texto = " ".join([a.get("titulo", ""), " ".join(a.get("categorias") or []), " ".join(a.get("etiquetas") or []),
+                              " ".join(p["p"] for p in a.get("productos") or [])]).lower()
+            afecta = []
+            for t in tec:
+                try:
+                    if t.get("excl") and re.search(t["excl"], a.get("titulo", ""), re.I):
+                        continue
+                    if t.get("solo_titulo") and not re.search(t["solo_titulo"], a.get("titulo", ""), re.I):
+                        continue
+                    if re.search(t["re"], texto, re.I):
+                        afecta.append({"tec": t["tec"], "nivel": t["nivel"], "n": len(t["activos"]), "activos": t["activos"][:25]})
+                except re.error:
+                    pass
+            # si calza una versión específica de Windows, la familia genérica sobra
+            if any(x["nivel"] == "específico" for x in afecta):
+                afecta = [x for x in afecta if x["tec"] != "Windows"]
+            cv = [c["cvss"] for c in a.get("cves") or [] if c.get("cvss") is not None]
+            kev = [c["id"] for c in a.get("cves") or [] if c["id"] in self.kev]
+            x = {"afecta": afecta, "cvss": max(cv) if cv else None, "n_cves": len(a.get("cves") or []),
+                 "kev": kev[:30], "ransomware": any(self.kev[c]["r"] for c in kev)}
+            self.cruce[a["cod"]] = x
+            lista.append({**{k: a.get(k) for k in ("cod", "titulo", "ts", "link", "resumen", "tipo", "productos", "fecha_local")},
+                          "cves": sorted(a.get("cves") or [], key=lambda c: (c["id"] not in self.kev, -(c.get("cvss") or 0)))[:60], **x,
+                          "etiquetas": (a.get("etiquetas") or a.get("categorias") or [])[:20]})
+        vul = [a for a in lista if a["tipo"] == "Vulnerabilidad"]
+        rec = [a for a in vul if ahora() - (a["ts"] or 0) < 30 * 86400]
+        self.srv.inventario["csirt"] = {
+            "leido": ahora(), "alertas": lista,
+            "tecnologias": [{"tec": t["tec"], "nivel": t["nivel"], "n": len(t["activos"])} for t in tec],
+            "fortios": (self.srv.fichas.get("fortigate_version") or {}).get("version"),
+            "resumen": {"total": len(lista), "vulnerabilidades": len(vul), "recientes_30d": len(rec),
+                        "nos_afectan_30d": sum(1 for a in rec if a["afecta"]), "criticas_30d": sum(1 for a in rec if a["afecta"] and (a["cvss"] or 0) >= 9),
+                        "explotadas_30d": sum(1 for a in rec if a["afecta"] and a["kev"]), "kev_leido": self.kev_t or None,
+                        "campanas_30d": sum(1 for a in lista if a["tipo"] != "Vulnerabilidad" and ahora() - (a["ts"] or 0) < 30 * 86400)}}
+
+
 # ====================================================================== ficha de una entidad (cuenta, equipo, IP)
 ES_IP = re.compile(r"\d{1,3}(?:\.\d{1,3}){3}")
 
@@ -1346,7 +1667,7 @@ def ficha_entidad(srv, t, v, alias):
 
 
 # ====================================================================== servicio y API HTTP
-FUENTES = {"fortigate": FortiGate, "dc": Controladores, "ad": ActiveDirectory, "linux": Linux, "bitdefender": Bitdefender, "entra": Entra, "syslog": Syslog}
+FUENTES = {"fortigate": FortiGate, "dc": Controladores, "ad": ActiveDirectory, "linux": Linux, "bitdefender": Bitdefender, "entra": Entra, "syslog": Syslog, "csirt": Csirt}
 
 
 class Servicio:

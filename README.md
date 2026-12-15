@@ -39,11 +39,12 @@ También puedes usar `SAURON.cmd`: levanta el colector, si no está corriendo, y
 | FortiGate | API REST cada 20 s | Eventos de VPN y accesos administrativos, DNS y web bloqueados, tráfico denegado, subidas grandes, IPS, antivirus. Cada 2 min, las concesiones DHCP (qué equipo tiene cada IP; `"dhcp": false` lo apaga) |
 | Controladores de dominio | WinRM cada 30 s | 4624/4625, fallas NTLM (4776), altas en grupos, cuentas creadas o rehabilitadas, tareas y servicios nuevos, borrado del registro, cambios de auditoría |
 | Active Directory | LDAP cada 10 min | Inventario (cuentas con cargo y departamento; equipos con descripción y «Administrado por»), la zona DNS del dominio, grupos privilegiados (con anidamiento), postura y **cambios** entre lecturas (cuentas nuevas, altas en grupos privilegiados) |
-| Linux | SSH + journalctl cada 30 s | sshd, sudo, su, useradd y usermod. Filtra el rastro del propio colector |
+| Linux | SSH + journalctl cada 30 s | sshd, sudo, su, useradd y usermod. Filtra el rastro del propio colector. Cada 6 h, el software instalado (dpkg o rpm, sin sudo) |
 | Bitdefender GravityZone | API cada 2 min | Amenazas en cuarentena, equipos sin agente y sistemas operativos |
 | Entra ID | Graph cada 10 min | Roles administrativos, cuentas, invitados y cambios. Los inicios de sesión exigen licencia Entra ID P1 |
 | Syslog (opcional) | UDP/TCP 5514 | 100 % del tráfico del FortiGate, rsyslog de Linux y CEF |
 | VirusTotal (opcional) | API v3 con cuota | Reputación de IP, dominios y hashes |
+| CSIRT Nacional (ANCI) | RSS público cada 30 min | Alertas de vulnerabilidades (CVE, CVSS, productos y versiones) y campañas fraudulentas, cruzadas con el inventario |
 
 ## Lo que detecta
 
@@ -60,6 +61,8 @@ También puedes usar `SAURON.cmd`: levanta el colector, si no está corriendo, y
 - **Indicadores de compromiso, reputación en VirusTotal, alertas de las fuentes y reglas propias.**
 
 **Nombre de cada equipo:** el servicio cruza las concesiones DHCP del FortiGate, la zona DNS del AD, los servidores Linux vigilados y, al final, la IP que reporta Bitdefender (puede ser la de la casa del usuario). Con eso cada IP interna se muestra como su PC en el grafo, en los incidentes y en los eventos, y la ficha de una cuenta trae su equipo asignado: «Administrado por», la cuenta en la descripción o en el nombre del equipo (JPEREZ-NB). La asignación por DHCP es la de ahora: si una IP cambió de dueño dentro de la ventana, los eventos antiguos quedan con el nombre actual.
+
+**Alertas de la ANCI:** el servicio lee el canal público de alertas del CSIRT Nacional (`csirt.gob.cl/rss/alertas`) y, de cada vulnerabilidad, su página con los CVE, el CVSS y los productos y versiones afectados. La primera vez trae hacia atrás las últimas 40 (los códigos AVC son correlativos), con una pausa entre páginas. Cada alerta se cruza con lo que hay de verdad: las versiones de Windows del AD, la versión de FortiOS, el software instalado en cada servidor Linux, Bitdefender, Microsoft 365 y lo declarado en `fuentes.csirt.tecnologias` (lo que SAURON no ve solo: SQL Server, SAP, navegadores, Office…). La pestaña **Alertas ANCI** dice si nos afecta y a qué equipos, y permite marcar cada alerta como En revisión, Parchado o No aplica. Cuando sale una alerta nueva que nos afecta, avisa en pantalla y la deja como evento. El cruce es por nombre de producto: confirma la versión antes de concluir que un equipo es vulnerable.
 
 **Buscador (Ctrl+K o /):** busca a la vez en cuentas, equipos, IPs, dominios, incidentes, hallazgos de postura y eventos y, con el servicio en vivo, en el AD (nombre, cargo, departamento, correo), el DHCP, Entra ID y Bitdefender. Cada resultado abre una ficha lateral con todo lo que se sabe de esa entidad; los afectados de la Postura y los equipos de una cuenta también la abren con un clic.
 

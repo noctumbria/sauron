@@ -376,7 +376,7 @@
 
   // =============================================================== Cambios de inventario (servicio SAURON)
   const TIPO_CAMBIO = { "cuenta-creada": "cuenta-creada", "cuenta-habilitada": "cuenta-habilitada", "clave-no-vence": "clave-no-vence",
-    "grupo-alta": "grupo-alta", "grupo-baja": "grupo-baja", "equipo-creado": "equipo-creado", "rol-admin": "rol-admin" };
+    "grupo-alta": "grupo-alta", "grupo-baja": "grupo-baja", "equipo-creado": "equipo-creado", "rol-admin": "rol-admin", "alerta-anci": "alerta-anci" };
   const inventario = {
     id: "inventario", nombre: "Cambios de inventario (AD / Entra ID)", fuente: "Inventario",
     detecta: () => 0,

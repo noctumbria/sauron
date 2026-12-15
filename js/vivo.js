@@ -6,7 +6,7 @@
   "use strict";
   const V = g.SAURON;
   const NOMBRES = { fortigate: "FortiGate", dc: "Controladores de dominio", ad: "Active Directory", linux: "Servidores Linux",
-    bitdefender: "Bitdefender", entra: "Entra ID", syslog: "Syslog" };
+    bitdefender: "Bitdefender", entra: "Entra ID", syslog: "Syslog", csirt: "CSIRT Nacional (ANCI)" };
   const vivo = (V.vivo = {
     url: "", conectado: false, estado: null, seq: 0, inventario: null, nombres: null, error: "", activo: false,
     ultimoSondeo: 0, ultimosRegistros: 0, NOMBRES,
