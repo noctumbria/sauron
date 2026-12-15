@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
+# exportaciones reales: nunca subir registros de una red
+eventos_*.csv
+privado/

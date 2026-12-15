@@ -1,0 +1,600 @@
+/* VIGÍA — detectores. Cada uno recibe los eventos normalizados y devuelve detecciones.
+ *
+ * Detección:
+ *  { id, detector, titulo, resumen, sev(1-4), ts, tsFin, tactica, tecnica, compromiso,
+ *    entidades:[{t:'ip'|'usuario'|'host'|'dominio'|'correo', v, rol:'origen'|'objetivo'|'rel'}], eventos:[...] }
+ */
+(function (g) {
+  "use strict";
+  const V = g.VIGIA;
+  const { enRedes, parseCidr, fmtBytes, fmtDur, normUsuario } = V;
+
+  // ------------------------------------------------------------------ MITRE ATT&CK
+  const TACTICAS = {
+    TA0043: { n: "Reconocimiento", o: 1 }, TA0001: { n: "Acceso inicial", o: 3 }, TA0002: { n: "Ejecución", o: 4 },
+    TA0003: { n: "Persistencia", o: 5 }, TA0004: { n: "Escalada de privilegios", o: 6 }, TA0005: { n: "Evasión de defensas", o: 7 },
+    TA0006: { n: "Acceso a credenciales", o: 2 }, TA0007: { n: "Descubrimiento", o: 9 }, TA0008: { n: "Movimiento lateral", o: 10 },
+    TA0009: { n: "Recolección", o: 11 }, TA0011: { n: "Comando y control", o: 12 }, TA0010: { n: "Exfiltración", o: 13 },
+    TA0040: { n: "Impacto", o: 14 },
+  };
+  const TECNICAS = {
+    T1110: "Fuerza bruta", "T1110.003": "Password spraying", T1078: "Cuentas válidas",
+    T1621: "Bombardeo de solicitudes MFA", T1046: "Descubrimiento de servicios de red", T1595: "Escaneo activo",
+    "T1136.001": "Crear cuenta local", "T1136.002": "Crear cuenta de dominio", T1098: "Manipulación de cuentas",
+    "T1098.002": "Permisos adicionales de correo", "T1098.003": "Roles adicionales en la nube",
+    "T1543.003": "Servicio de Windows", "T1053.005": "Tarea programada", "T1070.001": "Borrar registros de eventos de Windows",
+    "T1562.002": "Deshabilitar el registro de eventos", "T1548.003": "Sudo y caché de sudo", T1021: "Servicios remotos",
+    "T1071.001": "Protocolos web (C2)", "T1071.004": "DNS (C2)", T1071: "Protocolo de capa de aplicación",
+    T1048: "Exfiltración por protocolo alternativo", "T1114.003": "Regla de reenvío de correo",
+    "T1564.008": "Reglas para ocultar correo", T1560: "Archivar datos recolectados", T1105: "Transferencia de herramientas",
+    T1190: "Explotación de aplicación expuesta",
+  };
+  const SEV = { 1: "Baja", 2: "Media", 3: "Alta", 4: "Crítica" };
+
+  // ------------------------------------------------------------------ configuración
+  const CFG_BASE = {
+    redes: "10.0.0.0/8\n172.16.0.0/12\n192.168.0.0/16",
+    paisBase: "CL, Chile, Reserved",
+    horaDesde: 7, horaHasta: 21,
+    fbIntentos: 8, fbVentanaMin: 10, sprayUsuarios: 5, mfaFallas: 3, exitoTrasMin: 30,
+    escaneoPuertos: 15, escaneoHosts: 20, lateralEquipos: 3, exfilMB: 200, beaconMin: 8,
+    ventanaCorrelacionH: 6,
+    ioc: "", reglas: "", confiables: "", noEnlazar: "", dominiosPropios: "",
+  };
+
+  function prepararCfg(cfg) {
+    const c = Object.assign({}, CFG_BASE, cfg || {});
+    const lista = (s) => String(s || "").split(/[\n,;]+/).map((x) => x.trim()).filter((x) => x && !x.startsWith("#"));
+    c._redes = lista(c.redes).map(parseCidr).filter(Boolean);
+    c._paisBase = new Set(lista(c.paisBase).map((x) => x.toLowerCase()));
+    c._ioc = new Set(lista(c.ioc).map((x) => x.toLowerCase()));
+    c._confiables = new Set(lista(c.confiables).map((x) => x.toLowerCase()));
+    c._noEnlazar = new Set(lista(c.noEnlazar).map((x) => x.toLowerCase()));
+    c._dominios = new Set(lista(c.dominiosPropios).map((x) => x.toLowerCase()));
+    c.interno = (ip) => !!ip && enRedes(ip, c._redes);
+    return c;
+  }
+
+  // ------------------------------------------------------------------ utilidades
+  let _n = 0;
+  function det(o) {
+    _n++;
+    const ts = Math.min(...o.eventos.map((e) => e.ts));
+    const tsFin = Math.max(...o.eventos.map((e) => e.ts));
+    const ents = [];
+    const vistos = new Set();
+    for (const x of o.entidades || []) {
+      if (!x || !x.v) continue;
+      const k = x.t + ":" + String(x.v).toLowerCase() + ":" + x.rol;
+      if (vistos.has(k)) continue;
+      vistos.add(k);
+      ents.push({ t: x.t, v: String(x.v).toLowerCase(), rol: x.rol || "rel" });
+    }
+    return Object.assign({ id: "d" + _n, ts, tsFin, compromiso: false, resumen: "" }, o, { entidades: ents });
+  }
+  /** Agrupa en ráfagas: eventos con la misma clave separados por menos de `gap` ms. */
+  function rafagas(eventos, clave, gap) {
+    const m = new Map();
+    for (const e of eventos) {
+      const k = clave(e);
+      if (k == null || k === "") continue;
+      if (!m.has(k)) m.set(k, []);
+      m.get(k).push(e);
+    }
+    const out = [];
+    for (const [k, lista] of m) {
+      lista.sort((a, b) => a.ts - b.ts);
+      let cur = [lista[0]];
+      for (let i = 1; i < lista.length; i++) {
+        if (lista[i].ts - lista[i - 1].ts <= gap) cur.push(lista[i]);
+        else { out.push({ k, ev: cur }); cur = [lista[i]]; }
+      }
+      out.push({ k, ev: cur });
+    }
+    return out;
+  }
+  const uniq = (arr) => [...new Set(arr.filter(Boolean))];
+  const lista = (arr, n = 5) => (arr.length > n ? arr.slice(0, n).join(", ") + ` y ${arr.length - n} más` : arr.join(", "));
+  const canalDe = (e) => e.extra.canal || (e.fuente === "Windows" ? (e.extra.logonType === "10" ? "RDP" : "dominio Windows") : e.fuente);
+  const hora = (ts) => new Date(ts).getHours();
+
+  // =================================================================== D1 credenciales
+  const credenciales = {
+    id: "credenciales", nombre: "Ataque a credenciales", icono: "llave",
+    descripcion: "Fuerza bruta, password spraying, bombardeo MFA y acceso exitoso justo después.",
+    run(E, c) {
+      const out = [];
+      const gap = c.fbVentanaMin * 60e3;
+      const fallas = E.filter((e) => e.tipo === "auth" && e.accion === "falla");
+      const exitos = E.filter((e) => e.tipo === "auth" && e.accion === "ok");
+      const usados = new Set();
+      // Por IP de origen
+      for (const r of rafagas(fallas, (e) => e.srcip, gap)) {
+        if (r.ev.length < c.fbIntentos) continue;
+        r.ev.forEach((e) => usados.add(e));
+        const users = uniq(r.ev.map((e) => e.usuario));
+        const hosts = uniq(r.ev.map((e) => e.host));
+        const spray = users.length >= c.sprayUsuarios;
+        const canal = canalDe(r.ev[0]);
+        const int = c.interno(r.k);
+        const d = det({
+          detector: this.id, eventos: r.ev, tactica: "TA0006", tecnica: spray ? "T1110.003" : "T1110",
+          sev: spray || int || r.ev.length >= c.fbIntentos * 3 ? 3 : 2,
+          titulo: `${spray ? "Password spraying" : "Fuerza bruta"} contra ${canal} desde ${r.k}`,
+          resumen: `${r.ev.length} intentos fallidos en ${fmtDur(r.ev[r.ev.length - 1].ts - r.ev[0].ts)} contra ${users.length} cuenta(s): ${lista(users)}.${int ? " El origen es una IP interna." : ""}`,
+          entidades: [{ t: "ip", v: r.k, rol: "origen" }, ...users.slice(0, 12).map((u) => ({ t: "usuario", v: u, rol: "objetivo" })), ...hosts.map((h) => ({ t: "host", v: h, rol: "objetivo" }))],
+        });
+        out.push(d);
+        // ¿entró después?
+        const fin = r.ev[r.ev.length - 1].ts;
+        const ok = exitos.find((e) => e.srcip === r.k && e.ts >= r.ev[0].ts && e.ts - fin <= c.exitoTrasMin * 60e3);
+        if (ok) {
+          out.push(det({
+            detector: this.id, eventos: [ok], tactica: "TA0001", tecnica: "T1078", sev: 4, compromiso: true,
+            titulo: `Acceso exitoso tras ${spray ? "spraying" : "fuerza bruta"}: ${ok.usuario || "cuenta"} vía ${canalDe(ok)}`,
+            resumen: `Después de ${r.ev.length} fallas, ${r.k} entró con la cuenta ${ok.usuario}${ok.extra.tunnelip ? ` y recibió la IP de túnel ${ok.extra.tunnelip}` : ""}${ok.host ? ` en ${ok.host}` : ""}.`,
+            entidades: [{ t: "ip", v: r.k, rol: "origen" }, { t: "usuario", v: ok.usuario, rol: "objetivo" }, { t: "host", v: ok.host, rol: "objetivo" }, ok.extra.tunnelip ? { t: "ip", v: ok.extra.tunnelip, rol: "rel" } : null],
+          }));
+        }
+      }
+      // Por cuenta (ataque distribuido desde varias IP)
+      const resto = fallas.filter((e) => !usados.has(e));
+      for (const r of rafagas(resto, (e) => e.usuario, gap)) {
+        const ips = uniq(r.ev.map((e) => e.srcip));
+        if (r.ev.length < c.fbIntentos || ips.length < 3) continue;
+        out.push(det({
+          detector: this.id, eventos: r.ev, tactica: "TA0006", tecnica: "T1110", sev: 2,
+          titulo: `Fuerza bruta distribuida contra la cuenta ${r.k}`,
+          resumen: `${r.ev.length} fallas desde ${ips.length} IP distintas: ${lista(ips)}.`,
+          entidades: [{ t: "usuario", v: r.k, rol: "objetivo" }, ...ips.slice(0, 8).map((ip) => ({ t: "ip", v: ip, rol: "origen" }))],
+        }));
+      }
+      // Bombardeo MFA
+      const mfa = E.filter((e) => e.tipo === "auth" && e.accion === "mfa-falla");
+      for (const r of rafagas(mfa, (e) => e.usuario, 15 * 60e3)) {
+        if (r.ev.length < c.mfaFallas) continue;
+        const ips = uniq(r.ev.map((e) => e.srcip));
+        out.push(det({
+          detector: this.id, eventos: r.ev, tactica: "TA0006", tecnica: "T1621", sev: 3,
+          titulo: `Bombardeo de MFA contra ${r.k}`,
+          resumen: `${r.ev.length} solicitudes MFA rechazadas en ${fmtDur(r.ev[r.ev.length - 1].ts - r.ev[0].ts)}. Alguien ya tiene la contraseña.`,
+          entidades: [{ t: "usuario", v: r.k, rol: "objetivo" }, ...ips.map((ip) => ({ t: "ip", v: ip, rol: "origen" }))],
+        }));
+        const fin = r.ev[r.ev.length - 1].ts;
+        const ok = exitos.find((e) => e.usuario === r.k && e.ts >= fin && e.ts - fin <= c.exitoTrasMin * 60e3);
+        if (ok) out.push(det({
+          detector: this.id, eventos: [ok], tactica: "TA0001", tecnica: "T1078", sev: 4, compromiso: true,
+          titulo: `MFA aprobado tras el bombardeo: ${r.k}`,
+          resumen: `La persona terminó aceptando la solicitud desde ${ok.srcip}${ok.pais ? ` (${ok.pais})` : ""}. La cuenta debe tratarse como comprometida.`,
+          entidades: [{ t: "usuario", v: r.k, rol: "objetivo" }, { t: "ip", v: ok.srcip, rol: "origen" }],
+        }));
+      }
+      // Cuentas bloqueadas
+      for (const e of E.filter((x) => x.tipo === "bloqueo-cuenta")) {
+        out.push(det({
+          detector: this.id, eventos: [e], tactica: "TA0006", tecnica: "T1110", sev: 1,
+          titulo: `Cuenta bloqueada: ${e.usuario}`, resumen: `El controlador ${e.host} bloqueó la cuenta por intentos fallidos.`,
+          entidades: [{ t: "usuario", v: e.usuario, rol: "objetivo" }, { t: "host", v: e.host, rol: "rel" }],
+        }));
+      }
+      return out;
+    },
+  };
+
+  // =================================================================== D2 accesos anómalos
+  const accesos = {
+    id: "accesos", nombre: "Accesos anómalos", icono: "externa",
+    descripcion: "Inicios de sesión desde otro país, viaje imposible y acceso remoto fuera de horario.",
+    run(E, c) {
+      const out = [];
+      const ok = E.filter((e) => e.tipo === "auth" && e.accion === "ok" && e.usuario);
+      const extranjero = ok.filter((e) => e.pais && !c._paisBase.has(e.pais.toLowerCase()));
+      for (const r of rafagas(extranjero, (e) => e.usuario + "|" + e.pais, 12 * 3600e3)) {
+        const e0 = r.ev[0];
+        out.push(det({
+          detector: this.id, eventos: r.ev, tactica: "TA0001", tecnica: "T1078", sev: 3,
+          titulo: `Inicio de sesión desde el extranjero (${e0.pais}): ${e0.usuario}`,
+          resumen: `${r.ev.length} acceso(s) exitoso(s) desde ${uniq(r.ev.map((e) => e.srcip)).join(", ")}${e0.extra.ciudad ? ` (${e0.extra.ciudad})` : ""} vía ${canalDe(e0)}.`,
+          entidades: [{ t: "usuario", v: e0.usuario, rol: "objetivo" }, ...uniq(r.ev.map((e) => e.srcip)).map((ip) => ({ t: "ip", v: ip, rol: "origen" }))],
+        }));
+      }
+      // viaje imposible
+      const porUsuario = {};
+      ok.filter((e) => e.pais && e.pais.toLowerCase() !== "reserved").forEach((e) => (porUsuario[e.usuario] = porUsuario[e.usuario] || []).push(e));
+      for (const [u, l] of Object.entries(porUsuario)) {
+        l.sort((a, b) => a.ts - b.ts);
+        for (let i = 1; i < l.length; i++) {
+          if (l[i].pais !== l[i - 1].pais && l[i].ts - l[i - 1].ts < 2 * 3600e3) {
+            out.push(det({
+              detector: this.id, eventos: [l[i - 1], l[i]], tactica: "TA0001", tecnica: "T1078", sev: 3,
+              titulo: `Viaje imposible: ${u} (${l[i - 1].pais} → ${l[i].pais})`,
+              resumen: `Dos accesos exitosos desde países distintos con ${fmtDur(l[i].ts - l[i - 1].ts)} de diferencia.`,
+              entidades: [{ t: "usuario", v: u, rol: "objetivo" }, { t: "ip", v: l[i - 1].srcip, rol: "origen" }, { t: "ip", v: l[i].srcip, rol: "origen" }],
+            }));
+            break;
+          }
+        }
+      }
+      // fuera de horario (solo acceso remoto)
+      const remoto = ok.filter((e) => {
+        const h = hora(e.ts);
+        const fuera = h < c.horaDesde || h >= c.horaHasta;
+        const esRemoto = /VPN|SSH|Entra/.test(e.extra.canal || "") || e.extra.logonType === "10";
+        return fuera && esRemoto;
+      });
+      for (const r of rafagas(remoto, (e) => e.usuario, 6 * 3600e3)) {
+        const e0 = r.ev[0];
+        out.push(det({
+          detector: this.id, eventos: r.ev, tactica: "TA0001", tecnica: "T1078", sev: 2,
+          titulo: `Acceso remoto fuera de horario: ${e0.usuario} (${V.fmtHora(e0.ts).slice(0, 5)})`,
+          resumen: `${r.ev.length} acceso(s) por ${uniq(r.ev.map(canalDe)).join(", ")} fuera del horario ${c.horaDesde}:00–${c.horaHasta}:00 desde ${uniq(r.ev.map((e) => e.srcip)).join(", ")}.`,
+          entidades: [{ t: "usuario", v: e0.usuario, rol: "objetivo" }, ...uniq(r.ev.map((e) => e.srcip)).map((ip) => ({ t: "ip", v: ip, rol: "origen" })), ...uniq(r.ev.map((e) => e.host)).map((h) => ({ t: "host", v: h, rol: "objetivo" }))],
+        }));
+      }
+      return out;
+    },
+  };
+
+  // =================================================================== D3 reconocimiento
+  const reconocimiento = {
+    id: "reconocimiento", nombre: "Reconocimiento y escaneo", icono: "radar",
+    descripcion: "Barridos de puertos y de equipos, desde adentro o desde internet.",
+    run(E, c) {
+      const out = [];
+      const tr = E.filter((e) => e.tipo === "trafico" && e.srcip && e.dport);
+      for (const r of rafagas(tr, (e) => e.srcip, 2 * 60e3)) {
+        if (r.ev.length < Math.min(c.escaneoPuertos, c.escaneoHosts)) continue;
+        const puertos = uniq(r.ev.map((e) => e.dport));
+        const destinos = uniq(r.ev.map((e) => e.dstip));
+        if (puertos.length < c.escaneoPuertos && destinos.length < c.escaneoHosts) continue;
+        const bloq = r.ev.filter((e) => e.accion === "bloqueo").length;
+        const respondieron = uniq(r.ev.filter((e) => e.accion === "permitido").map((e) => e.dstip));
+        const int = c.interno(r.k);
+        const users = uniq(r.ev.map((e) => e.usuario));
+        out.push(det({
+          detector: this.id, eventos: r.ev, tactica: int ? "TA0007" : "TA0043", tecnica: int ? "T1046" : "T1595",
+          sev: int ? 3 : bloq === r.ev.length ? 1 : 2,
+          titulo: int ? `Barrido de red interno desde ${r.k}${users.length ? ` (${users[0]})` : ""}` : `Escaneo de puertos desde internet: ${r.k}${r.ev[0].pais ? ` (${r.ev[0].pais})` : ""}`,
+          resumen: `${r.ev.length} conexiones a ${destinos.length} equipo(s) y ${puertos.length} puerto(s) en ${fmtDur(r.ev[r.ev.length - 1].ts - r.ev[0].ts)}; ${bloq} bloqueadas.${respondieron.length && int ? ` Respondieron: ${lista(respondieron, 6)}.` : ""}${users.length ? ` La IP pertenece al túnel VPN de ${users.join(", ")}.` : ""}`,
+          entidades: [{ t: "ip", v: r.k, rol: "origen" }, ...users.map((u) => ({ t: "usuario", v: u, rol: "rel" }))],
+        }));
+      }
+      return out;
+    },
+  };
+
+  // =================================================================== D4 privilegios y persistencia
+  const RE_GRUPO_PRIV = /admin|administrador|domain admins|enterprise|schema|backup operators|account operators|server operators|remote desktop|escritorio remoto|^sudo$|^wheel$|^exc-/i;
+  const RE_GRUPO_TOP = /domain admins|admins\. del dominio|enterprise admins|schema admins/i;
+  const privilegios = {
+    id: "privilegios", nombre: "Privilegios y persistencia", icono: "corona",
+    descripcion: "Cuentas nuevas, altas en grupos privilegiados, servicios, tareas, sudo sospechoso, borrado de registros y reglas de correo.",
+    run(E, c) {
+      const out = [];
+      for (const e of E) {
+        const fuera = hora(e.ts) < c.horaDesde || hora(e.ts) >= c.horaHasta;
+        if (e.tipo === "cuenta-creada") {
+          out.push(det({ detector: this.id, eventos: [e], tactica: "TA0003", tecnica: e.fuente === "Linux" ? "T1136.001" : "T1136.002", sev: fuera ? 3 : 2,
+            titulo: `Cuenta creada: ${e.usuario}${e.actor ? ` (por ${e.actor})` : ""}`,
+            resumen: `${e.host ? `En ${e.host}. ` : ""}${fuera ? "Fuera de horario. " : ""}Verifica que exista una solicitud de alta.`,
+            entidades: [{ t: "usuario", v: e.usuario, rol: "objetivo" }, { t: "usuario", v: e.actor, rol: "origen" }, { t: "host", v: e.host, rol: "rel" }] }));
+        } else if (e.tipo === "grupo-alta" && RE_GRUPO_PRIV.test(e.extra.grupo || "")) {
+          const top = RE_GRUPO_TOP.test(e.extra.grupo);
+          out.push(det({ detector: this.id, eventos: [e], tactica: "TA0004", tecnica: "T1098", sev: top ? 4 : 3,
+            titulo: `Alta en grupo privilegiado «${e.extra.grupo}»: ${e.usuario}`,
+            resumen: `${e.actor ? `Lo hizo ${e.actor}` : "Alta"}${e.host ? ` en ${e.host}` : ""}${fuera ? ", fuera de horario" : ""}.`,
+            entidades: [{ t: "usuario", v: e.usuario, rol: "objetivo" }, { t: "usuario", v: e.actor, rol: "origen" }, { t: "host", v: e.host, rol: "rel" }] }));
+        } else if (e.tipo === "servicio") {
+          const raro = /\\temp\\|\\appdata\\|\\users\\|\\programdata\\|\\public\\|\.ps1|powershell|cmd\.exe/i.test(e.extra.imagen || e.detalle);
+          const confiable = !raro && /\\program files( \(x86\))?\\|\\windowsapps\\|system32\\drivers\\wd\\|\\windows defender\\|\\microsoft\\windows defender/i.test(e.extra.imagen || "");
+          out.push(det({ detector: this.id, eventos: [e], tactica: "TA0003", tecnica: "T1543.003", sev: raro ? 3 : confiable ? 1 : 2,
+            titulo: `Servicio nuevo «${e.extra.servicio || "?"}» en ${e.host}`,
+            resumen: `${e.extra.imagen ? `Ejecutable: ${e.extra.imagen}. ` : ""}${raro ? "La ruta es típica de malware (carpeta temporal o de usuario)." : ""}`,
+            entidades: [{ t: "host", v: e.host, rol: "objetivo" }, { t: "usuario", v: e.actor, rol: "origen" }] }));
+        } else if (e.tipo === "tarea") {
+          out.push(det({ detector: this.id, eventos: [e], tactica: "TA0003", tecnica: "T1053.005", sev: 2,
+            titulo: `Tarea programada creada en ${e.host}: ${e.extra.tarea || ""}`, resumen: e.actor ? `Creada por ${e.actor}.` : "",
+            entidades: [{ t: "host", v: e.host, rol: "objetivo" }, { t: "usuario", v: e.actor, rol: "origen" }] }));
+        } else if (e.tipo === "log-borrado") {
+          out.push(det({ detector: this.id, eventos: [e], tactica: "TA0005", tecnica: "T1070.001", sev: 4,
+            titulo: `Registro de seguridad borrado en ${e.host}`,
+            resumen: `${e.actor ? `Cuenta: ${e.actor}. ` : ""}Borrar el registro es una acción típica para ocultar rastros: preserva la evidencia de otras fuentes.`,
+            entidades: [{ t: "host", v: e.host, rol: "objetivo" }, { t: "usuario", v: e.actor, rol: "origen" }] }));
+        } else if (e.tipo === "politica-auditoria") {
+          out.push(det({ detector: this.id, eventos: [e], tactica: "TA0005", tecnica: "T1562.002", sev: 3,
+            titulo: `Cambio en la política de auditoría de ${e.host}`, resumen: e.actor ? `Cuenta: ${e.actor}.` : "",
+            entidades: [{ t: "host", v: e.host, rol: "objetivo" }, { t: "usuario", v: e.actor, rol: "origen" }] }));
+        } else if (e.tipo === "sudo") {
+          const cmd = e.extra.comando || e.detalle;
+          let r = null;
+          if (/\b(curl|wget|scp|rsync|ncat|nc|socat)\b.*(-T\b|--upload-file|-F\b|--data-binary|@[\w.-]+:)/.test(cmd)) r = ["TA0010", "T1048", 4, "Envío de archivos hacia afuera con sudo"];
+          else if (/\b(curl|wget)\b.*\|\s*(ba|z)?sh\b/.test(cmd)) r = ["TA0011", "T1105", 4, "Descarga y ejecución con sudo"];
+          else if (/\b(tar\s+-?\w*c\w*|zip|7z|rar)\b/.test(cmd) && /\/(srv|home|var\/www|etc|opt|root|data)/.test(cmd)) r = ["TA0009", "T1560", 3, "Compresión de datos con privilegios"];
+          else if (/\/etc\/shadow|\buseradd\b|\busermod\b|visudo|chmod\s+(\+s|[24]7)|\/etc\/sudoers/.test(cmd)) r = ["TA0004", "T1548.003", 3, "Comando sensible con sudo"];
+          if (r) out.push(det({ detector: this.id, eventos: [e], tactica: r[0], tecnica: r[1], sev: r[2],
+            titulo: `${r[3]}: ${e.usuario} en ${e.host}`, resumen: `Comando: ${cmd}`,
+            entidades: [{ t: "usuario", v: e.usuario, rol: "origen" }, { t: "host", v: e.host, rol: "objetivo" }] }));
+        } else if (e.tipo === "regla-correo" || e.tipo === "reenvio-buzon") {
+          const dest = (e.extra.reenvio || "").toLowerCase();
+          const domDest = dest.includes("@") ? dest.split("@").pop() : "";
+          const externo = domDest && !c._dominios.has(domDest);
+          const p = e.extra.parametros || {};
+          const oculta = /true/i.test(p.DeleteMessage || "") || /true/i.test(p.MarkAsRead || "") || /^[.\s_-]{0,3}$/.test(p.Name || "x") || /rss|archive|conversation history/i.test(p.MoveToFolder || "");
+          if (!externo && !oculta) continue;
+          out.push(det({ detector: this.id, eventos: [e], tactica: externo ? "TA0009" : "TA0005", tecnica: externo ? "T1114.003" : "T1564.008",
+            sev: externo && oculta ? 4 : 3,
+            titulo: externo ? `Reenvío de correo hacia afuera: ${e.usuario} → ${dest}` : `Regla de correo que oculta mensajes: ${e.usuario}`,
+            resumen: `${e.extra.operacion}${p.Name ? ` (regla «${p.Name}»)` : ""}${oculta ? ". La regla además marca como leído o borra los mensajes para que la persona no note nada" : ""}. Creada desde ${e.srcip || "IP desconocida"}.`,
+            entidades: [{ t: "usuario", v: e.usuario, rol: "objetivo" }, { t: "ip", v: e.srcip, rol: "origen" }, domDest ? { t: "dominio", v: domDest, rol: "objetivo" } : null] }));
+        } else if (e.tipo === "permiso-buzon" || e.tipo === "rol-admin") {
+          out.push(det({ detector: this.id, eventos: [e], tactica: "TA0004", tecnica: e.tipo === "rol-admin" ? "T1098.003" : "T1098.002", sev: e.tipo === "rol-admin" ? 3 : 2,
+            titulo: `${e.tipo === "rol-admin" ? "Rol administrativo asignado" : "Permiso sobre buzón ajeno"}: ${e.usuario}`, resumen: e.detalle,
+            entidades: [{ t: "usuario", v: e.usuario, rol: "origen" }, { t: "ip", v: e.srcip, rol: "origen" }] }));
+        }
+      }
+      return out;
+    },
+  };
+
+  // =================================================================== D5 movimiento lateral
+  const lateral = {
+    id: "lateral", nombre: "Movimiento lateral", icono: "lateral",
+    descripcion: "Una misma IP interna que inicia sesión en varios equipos en poco tiempo.",
+    run(E, c) {
+      const out = [];
+      const ok = E.filter((e) => e.tipo === "auth" && e.accion === "ok" && e.srcip && e.host && c.interno(e.srcip) &&
+        (e.fuente !== "Windows" || ["3", "10"].includes(String(e.extra.logonType))));
+      for (const r of rafagas(ok, (e) => e.srcip, 30 * 60e3)) {
+        const hosts = uniq(r.ev.map((e) => e.host));
+        if (hosts.length < c.lateralEquipos) continue;
+        const users = uniq(r.ev.map((e) => e.usuario));
+        const canales = uniq(r.ev.map(canalDe));
+        out.push(det({
+          detector: this.id, eventos: r.ev, tactica: "TA0008", tecnica: "T1021", sev: users.length === 1 ? 3 : 2,
+          titulo: `Movimiento lateral desde ${r.k}: ${hosts.length} equipos`,
+          resumen: `Inicios de sesión en ${lista(hosts)} con ${lista(users)} por ${canales.join(", ")} en ${fmtDur(r.ev[r.ev.length - 1].ts - r.ev[0].ts)}.`,
+          entidades: [{ t: "ip", v: r.k, rol: "origen" }, ...users.map((u) => ({ t: "usuario", v: u, rol: "rel" })), ...hosts.map((h) => ({ t: "host", v: h, rol: "objetivo" }))],
+        }));
+      }
+      return out;
+    },
+  };
+
+  // =================================================================== D6 exfiltración y C2
+  const RE_CAT_MAL = /malicious|malware|phishing|botnet|c&c|command and control|spyware|newly observed|dynamic dns|proxy avoidance|ransom/i;
+  const exfiltracion = {
+    id: "exfiltracion", nombre: "Exfiltración y C2", icono: "salida",
+    descripcion: "Salidas masivas de datos, comunicaciones periódicas (beaconing) y dominios maliciosos.",
+    run(E, c) {
+      const out = [];
+      const salientes = E.filter((e) => e.tipo === "trafico" && e.accion === "permitido" && c.interno(e.srcip) && e.dstip && !c.interno(e.dstip));
+      // volumen
+      for (const r of rafagas(salientes, (e) => e.srcip + ">" + e.dstip, 60 * 60e3)) {
+        const total = r.ev.reduce((a, e) => a + (e.bytesOut || 0), 0);
+        if (total < c.exfilMB * 1048576) continue;
+        const [src, dst] = r.k.split(">");
+        const grandes = r.ev.filter((e) => e.bytesOut > 1048576);
+        out.push(det({
+          detector: this.id, eventos: grandes.length ? grandes : r.ev, tactica: "TA0010", tecnica: "T1048", sev: total >= 1073741824 ? 4 : 3,
+          titulo: `Salida masiva de datos: ${fmtBytes(total)} de ${src} a ${dst}`,
+          resumen: `${r.ev.length} sesiones hacia ${dst}${r.ev[0].extra.paisDestino ? ` (${r.ev[0].extra.paisDestino})` : ""} en ${fmtDur(r.ev[r.ev.length - 1].ts - r.ev[0].ts)}.`,
+          entidades: [{ t: "ip", v: src, rol: "origen" }, { t: "ip", v: dst, rol: "objetivo" }],
+        }));
+      }
+      // beaconing
+      const grupos = new Map();
+      for (const e of salientes) {
+        const k = e.srcip + ">" + e.dstip + ":" + e.dport;
+        if (!grupos.has(k)) grupos.set(k, []);
+        grupos.get(k).push(e);
+      }
+      for (const [k, l] of grupos) {
+        if (l.length < c.beaconMin) continue;
+        l.sort((a, b) => a.ts - b.ts);
+        const iv = [];
+        for (let i = 1; i < l.length; i++) iv.push(l[i].ts - l[i - 1].ts);
+        const med = [...iv].sort((a, b) => a - b)[Math.floor(iv.length / 2)];
+        if (med < 10e3) continue;
+        const regulares = iv.filter((x) => Math.abs(x - med) <= med * 0.15).length / iv.length;
+        if (regulares < 0.7) continue;
+        const [src, resto] = k.split(">");
+        const dst = resto.split(":")[0];
+        out.push(det({
+          detector: this.id, eventos: l, tactica: "TA0011", tecnica: "T1071.001", sev: regulares > 0.9 && l.length >= 20 ? 3 : 2,
+          titulo: `Comunicación periódica (beaconing) de ${src} a ${dst} cada ~${Math.round(med / 1000)} s`,
+          resumen: `${l.length} conexiones a ${resto} con intervalo regular en el ${Math.round(regulares * 100)} % de los casos, durante ${fmtDur(l[l.length - 1].ts - l[0].ts)}. Patrón típico de un implante que consulta a su servidor de control.`,
+          entidades: [{ t: "ip", v: src, rol: "origen" }, { t: "ip", v: dst, rol: "objetivo" }],
+        }));
+      }
+      // DNS / web hacia dominios maliciosos
+      const malos = E.filter((e) => (e.tipo === "dns" || e.tipo === "web") && e.dominio && RE_CAT_MAL.test(e.detalle));
+      for (const r of rafagas(malos, (e) => e.srcip + ">" + e.dominio, 3600e3)) {
+        const e0 = r.ev[0];
+        out.push(det({
+          detector: this.id, eventos: r.ev, tactica: "TA0011", tecnica: "T1071.004", sev: 3,
+          titulo: `Consulta a dominio malicioso: ${e0.dominio}`,
+          resumen: `${e0.srcip} consultó ${e0.dominio} ${r.ev.length} vez/veces (categoría: ${e0.detalle}). ${e0.accion === "bloqueo" ? "El firewall lo bloqueó, pero el equipo que preguntó probablemente está infectado." : "No fue bloqueado."}`,
+          entidades: [{ t: "ip", v: e0.srcip, rol: "origen" }, { t: "dominio", v: e0.dominio, rol: "objetivo" }],
+        }));
+      }
+      return out;
+    },
+  };
+
+  // =================================================================== D7 IOC
+  const inteligencia = {
+    id: "inteligencia", nombre: "Inteligencia (IOC)", icono: "diana",
+    descripcion: "Coincidencias con tu lista de indicadores: IP, dominios y hashes.",
+    run(E, c) {
+      const out = [];
+      if (!c._ioc.size) return out;
+      const hashes = [...c._ioc].filter((x) => /^[a-f0-9]{32,64}$/.test(x));
+      const hits = [];
+      for (const e of E) {
+        let ioc = null, campo = "";
+        if (c._ioc.has(e.dstip)) { ioc = e.dstip; campo = "dstip"; }
+        else if (c._ioc.has(e.srcip)) { ioc = e.srcip; campo = "srcip"; }
+        else if (e.dominio) {
+          const p = e.dominio.split(".");
+          for (let i = 0; i < p.length - 1 && !ioc; i++) { const d = p.slice(i).join("."); if (c._ioc.has(d)) { ioc = d; campo = "dominio"; } }
+        }
+        if (!ioc && hashes.length) { const raw = (e.raw || "").toLowerCase(); const h = hashes.find((x) => raw.includes(x)); if (h) { ioc = h; campo = "hash"; } }
+        if (ioc) hits.push({ e, ioc, campo });
+      }
+      const porClave = new Map();
+      for (const h of hits) {
+        const otro = h.campo === "srcip" ? h.e.dstip || h.e.host : h.e.srcip || h.e.host;
+        const k = h.ioc + "|" + otro;
+        if (!porClave.has(k)) porClave.set(k, []);
+        porClave.get(k).push(h);
+      }
+      for (const [k, l] of porClave) {
+        for (const r of rafagas(l.map((h) => Object.assign(Object.create(h.e), { __h: h })), () => k, 3600e3)) {
+          const h0 = r.ev[0].__h;
+          const eventos = r.ev.map((x) => x.__h.e);
+          const t = h0.campo === "dominio" ? "dominio" : h0.campo === "hash" ? "hash" : "ip";
+          const internoParte = h0.campo === "srcip" ? h0.e.dstip : h0.e.srcip;
+          out.push(det({
+            detector: this.id, eventos, tactica: t === "hash" ? "TA0002" : "TA0011", tecnica: t === "hash" ? "" : "T1071", sev: 3,
+            titulo: `Indicador de compromiso: ${h0.ioc}`,
+            resumen: `${eventos.length} evento(s) de ${uniq(eventos.map((e) => e.fuente)).join(", ")} coinciden con tu lista de IOC${internoParte ? `, involucrando a ${internoParte}` : ""}.`,
+            entidades: [t === "hash" ? null : { t, v: h0.ioc, rol: h0.campo === "srcip" ? "origen" : "objetivo" },
+              internoParte ? { t: "ip", v: internoParte, rol: h0.campo === "srcip" ? "objetivo" : "origen" } : null,
+              { t: "host", v: h0.e.host, rol: "rel" }],
+          }));
+        }
+      }
+      return out;
+    },
+  };
+
+  // =================================================================== D8 alertas de la fuente
+  const fuentes = {
+    id: "fuentes", nombre: "Alertas de las fuentes", icono: "escudo",
+    descripcion: "Lo que ya avisan el IPS del FortiGate, el antivirus y otros equipos, agrupado.",
+    run(E, c) {
+      const out = [];
+      const ids = E.filter((e) => e.tipo === "ids");
+      for (const r of rafagas(ids, (e) => e.srcip + "|" + e.detalle, 3600e3)) {
+        const e0 = r.ev[0];
+        const ext = e0.srcip && !c.interno(e0.srcip);
+        const nivel = Math.max(...r.ev.map((e) => e.nivel), 1);
+        const bloq = r.ev.every((e) => e.accion === "bloqueo");
+        out.push(det({
+          detector: this.id, eventos: r.ev, tactica: ext ? "TA0001" : "TA0002", tecnica: ext ? "T1190" : "", sev: Math.min(4, Math.max(1, bloq ? nivel - 1 : nivel)),
+          titulo: `IPS: ${e0.detalle}`,
+          resumen: `${r.ev.length} detección(es) desde ${e0.srcip}${e0.pais ? ` (${e0.pais})` : ""} hacia ${uniq(r.ev.map((e) => e.dstip)).join(", ")}. ${bloq ? "Todas bloqueadas." : "Al menos una NO fue bloqueada."}`,
+          entidades: [{ t: "ip", v: e0.srcip, rol: "origen" }, ...(ext ? [] : uniq(r.ev.map((e) => e.dstip)).map((d) => ({ t: "ip", v: d, rol: "objetivo" })))],
+        }));
+      }
+      const mal = E.filter((e) => e.tipo === "malware");
+      for (const r of rafagas(mal, (e) => (e.host || e.srcip) + "|" + (e.extra.malware || e.detalle), 6 * 3600e3)) {
+        const e0 = r.ev[0];
+        const contenido = r.ev.every((e) => e.accion === "bloqueo");
+        out.push(det({
+          detector: this.id, eventos: r.ev, tactica: "TA0002", tecnica: "", sev: contenido ? 2 : Math.max(3, Math.min(4, e0.nivel)),
+          titulo: `Malware ${contenido ? "contenido" : "NO contenido"} en ${e0.host || e0.srcip}: ${e0.extra.malware || "detección"}`,
+          resumen: `${e0.fuente}: ${e0.detalle}. ${contenido ? "El antivirus lo eliminó o aisló." : "La acción registrada no lo eliminó: revisa el equipo."}`,
+          entidades: [{ t: "host", v: e0.host, rol: "objetivo" }, { t: "ip", v: e0.srcip, rol: "rel" }, { t: "usuario", v: e0.usuario, rol: "rel" }],
+        }));
+      }
+      const otras = E.filter((e) => e.tipo === "alerta" || (e.fuente === "FortiGate" && e.tipo === "otro" && e.nivel >= 3));
+      for (const r of rafagas(otras, (e) => e.fuente + "|" + e.detalle, 3600e3)) {
+        const e0 = r.ev[0];
+        out.push(det({
+          detector: this.id, eventos: r.ev, tactica: "TA0002", tecnica: "", sev: Math.max(1, Math.min(4, Math.max(...r.ev.map((e) => e.nivel)))),
+          titulo: `${e0.fuente}: ${e0.detalle.slice(0, 80)}`, resumen: `${r.ev.length} alerta(s) de la fuente.`,
+          entidades: [{ t: "ip", v: e0.srcip, rol: "origen" }, { t: "host", v: e0.host, rol: "rel" }],
+        }));
+      }
+      return out;
+    },
+  };
+
+  // =================================================================== D9 reglas propias
+  /** Sintaxis por línea:  alta | Título | campo=valor y campo~texto y bytesOut>1000000 y srcip en 10.0.0.0/8 */
+  function compilarReglas(texto) {
+    const reglas = [], errores = [];
+    String(texto || "").split(/\r?\n/).forEach((l, i) => {
+      const s = l.trim();
+      if (!s || s.startsWith("#")) return;
+      const p = s.split("|").map((x) => x.trim());
+      if (p.length < 3) { errores.push(`Línea ${i + 1}: faltan partes (sev | título | condición)`); return; }
+      const sevTxt = p[0].toLowerCase();
+      const sev = { baja: 1, media: 2, alta: 3, critica: 4, "crítica": 4 }[sevTxt] || Number(sevTxt);
+      if (!(sev >= 1 && sev <= 4)) { errores.push(`Línea ${i + 1}: severidad «${p[0]}» no válida`); return; }
+      const conds = p.slice(2).join("|").split(/\s+(?:y|and|&&)\s+/i).map((cnd) => {
+        const m = cnd.match(/^([\w.]+)\s*(!=|=|~|>|<|\sen\s)\s*(.+)$/i);
+        if (!m) { errores.push(`Línea ${i + 1}: no entiendo «${cnd}»`); return null; }
+        const op = m[2].trim().toLowerCase();
+        return { campo: m[1], op, valor: m[3].trim().replace(/^["']|["']$/g, ""), redes: op === "en" ? m[3].split(/[,\s]+/).map(parseCidr).filter(Boolean) : null };
+      });
+      if (conds.some((x) => !x)) return;
+      reglas.push({ sev, titulo: p[1], conds, linea: i + 1 });
+    });
+    return { reglas, errores };
+  }
+  const valorCampo = (e, campo) => (campo.startsWith("extra.") ? e.extra[campo.slice(6)] : e[campo]);
+  function cumple(e, r) {
+    return r.conds.every((cnd) => {
+      const v = valorCampo(e, cnd.campo);
+      const sv = String(v == null ? "" : v).toLowerCase();
+      const w = cnd.valor.toLowerCase();
+      switch (cnd.op) {
+        case "=": return sv === w;
+        case "!=": return sv !== w;
+        case "~": return sv.includes(w);
+        case ">": return Number(v) > Number(cnd.valor);
+        case "<": return Number(v) < Number(cnd.valor);
+        case "en": return enRedes(String(v), cnd.redes);
+        default: return false;
+      }
+    });
+  }
+  const propias = {
+    id: "propias", nombre: "Reglas propias", icono: "lapiz",
+    descripcion: "Tus reglas escritas en Ajustes, en lenguaje simple.",
+    run(E, c) {
+      const out = [];
+      const { reglas } = compilarReglas(c.reglas);
+      for (const r of reglas) {
+        const hits = E.filter((e) => cumple(e, r));
+        for (const g of rafagas(hits, (e) => e.srcip || e.usuario || e.host || "?", 3600e3)) {
+          const e0 = g.ev[0];
+          out.push(det({
+            detector: this.id, eventos: g.ev, tactica: "", tecnica: "", sev: r.sev,
+            titulo: `${r.titulo}${g.k !== "?" ? ` — ${g.k}` : ""}`, resumen: `${g.ev.length} evento(s) cumplen la regla de la línea ${r.linea}.`,
+            entidades: [{ t: "ip", v: e0.srcip, rol: "origen" }, { t: "usuario", v: e0.usuario, rol: "rel" }, { t: "host", v: e0.host, rol: "rel" }, { t: "ip", v: e0.dstip && !c.interno(e0.dstip) ? e0.dstip : "", rol: "objetivo" }],
+          }));
+        }
+      }
+      return out;
+    },
+  };
+
+  const DETECTORES = [credenciales, accesos, reconocimiento, privilegios, lateral, exfiltracion, inteligencia, fuentes, propias];
+
+  /** Corre todos los detectores. Descarta lo que involucra entidades confiables. */
+  function detectar(eventos, cfgCruda) {
+    _n = 0;
+    const c = prepararCfg(cfgCruda);
+    if (!c._dominios.size) { // dominios propios: los que aparecen en las cuentas UPN
+      for (const e of eventos) if (e.extra.upn && e.extra.upn.includes("@")) c._dominios.add(e.extra.upn.split("@").pop().toLowerCase());
+    }
+    const filtrados = c._confiables.size
+      ? eventos.filter((e) => !c._confiables.has(e.srcip) && !c._confiables.has(e.usuario) && !c._confiables.has(e.host))
+      : eventos;
+    const res = [];
+    const porDetector = {};
+    for (const d of DETECTORES) {
+      let r = [];
+      try { r = d.run(filtrados, c); } catch (err) { console.error("Detector", d.id, err); r = []; }
+      porDetector[d.id] = r.length;
+      res.push(...r);
+    }
+    res.sort((a, b) => a.ts - b.ts);
+    return { detecciones: res, porDetector, cfg: c };
+  }
+
+  Object.assign(V, { TACTICAS, TECNICAS, SEV, CFG_BASE, DETECTORES, detectar, compilarReglas, prepararCfg });
+})(typeof window !== "undefined" ? window : globalThis);

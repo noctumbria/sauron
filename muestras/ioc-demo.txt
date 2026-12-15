@@ -1,0 +1,4 @@
+# Indicadores de compromiso (uno por línea; IP, dominio o hash)
+# Ficticios para la demo
+198.51.100.23
+update-cdn-sync.net
