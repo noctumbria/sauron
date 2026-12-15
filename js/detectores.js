@@ -334,9 +334,7 @@
             resumen: `${e.extra.imagen ? `Ejecutable: ${e.extra.imagen}. ` : ""}${raro ? "La ruta es típica de malware (carpeta temporal o de usuario)." : ""}`,
             entidades: [{ t: "host", v: e.host, rol: "objetivo" }, { t: "usuario", v: e.actor, rol: "origen" }] }));
         } else if (e.tipo === "tarea") {
-          out.push(det({ detector: this.id, eventos: [e], tactica: "TA0003", tecnica: "T1053.005", sev: 2,
-            titulo: `Tarea programada creada en ${e.host}: ${e.extra.tarea || ""}`, resumen: e.actor ? `Creada por ${e.actor}.` : "",
-            entidades: [{ t: "host", v: e.host, rol: "objetivo" }, { t: "usuario", v: e.actor, rol: "origen" }] }));
+          continue; // se agrupan más abajo: una GPO o un script que recrea la misma tarea cada pocos minutos no son 20 incidentes
         } else if (e.tipo === "log-borrado") {
           out.push(det({ detector: this.id, eventos: [e], tactica: "TA0005", tecnica: "T1070.001", sev: 4,
             titulo: `Registro de seguridad borrado en ${e.host}`,
@@ -371,6 +369,16 @@
             titulo: `${e.tipo === "rol-admin" ? "Rol administrativo asignado" : "Permiso sobre buzón ajeno"}: ${e.usuario}${e.extra.grupo ? ` («${e.extra.grupo}»)` : ""}`, resumen: e.detalle,
             entidades: [{ t: "usuario", v: e.usuario, rol: "objetivo" }, { t: "ip", v: e.srcip, rol: "origen" }] }));
         }
+      }
+      for (const r of rafagas(E.filter((e) => e.tipo === "tarea"), (e) => `${e.host}|${(e.extra.tarea || "").toLowerCase()}`, 6 * 3600e3)) {
+        const e0 = r.ev[0], n = r.ev.length;
+        const gaps = r.ev.slice(1).map((e, i) => e.ts - r.ev[i].ts);
+        const cada = n > 2 ? gaps.sort((a, b) => a - b)[Math.floor(gaps.length / 2)] : 0;
+        const actores = uniq(r.ev.map((e) => e.actor));
+        out.push(det({ detector: this.id, eventos: r.ev, tactica: "TA0003", tecnica: "T1053.005", sev: n >= 3 ? 1 : 2,
+          titulo: n > 1 ? `Tarea programada creada ${n} veces en ${e0.host}: ${e0.extra.tarea || ""}` : `Tarea programada creada en ${e0.host}: ${e0.extra.tarea || ""}`,
+          resumen: (actores.length ? `Creada por ${actores.join(", ")}. ` : "") + (n >= 3 ? `Se vuelve a crear cada ~${fmtDur(cada)}: es el patrón de una GPO o de un script de administración. Confirmar que es de TI; si lo es, agregarla a las entidades confiables.` : ""),
+          entidades: [{ t: "host", v: e0.host, rol: "objetivo" }, ...actores.slice(0, 3).map((u) => ({ t: "usuario", v: u, rol: "origen" }))] }));
       }
       for (const r of rafagas(E.filter((e) => e.tipo === "politica-auditoria"), (e) => e.host, 3600e3)) {
         const muchos = r.ev.length >= 20;
