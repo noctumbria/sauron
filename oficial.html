@@ -3747,7 +3747,7 @@ nav.tabs button.on { border-bottom-color: var(--accent); }
   const chipCVSS = (v) => (v == null ? "" : `<span class="chip s${v >= 9 ? 4 : v >= 7 ? 3 : v >= 4 ? 2 : 1}">CVSS ${v.toFixed(1)}</span>`);
   function htmlAlerta(a, abierta) {
     const est0 = estAnci(a.cod);
-    const activos = (x) => x.activos.map((n) => /^[A-Za-z0-9][\w.-]*$/.test(n) ? `<span class="fg-link" ${fgAttr("host", n.toLowerCase())}>${esc(n)}</span>` : `<span>${esc(n)}</span>`).join("") + (x.n > x.activos.length ? `<span class="dim">… y ${fmtNum(x.n - x.activos.length)} más</span>` : "");
+    const activos = (x) => priv.activo ? `<span class="dim">${fmtNum(x.n)} activo(s) · nombres ocultos por la privacidad</span>` : x.activos.map((n) => /^[A-Za-z0-9][\w.-]*$/.test(n) ? `<span class="fg-link" ${fgAttr("host", n.toLowerCase())}>${esc(n)}</span>` : `<span>${esc(n)}</span>`).join("") + (x.n > x.activos.length ? `<span class="dim">… y ${fmtNum(x.n - x.activos.length)} más</span>` : "");
     return `<div class="alerta-anci ${a.afecta.length ? "nos" : ""} ${["Parchado", "No aplica"].includes(est0) ? "cerrada" : ""}" data-cod="${esc(a.cod)}">
       <div class="aa-cab">
         <span class="mono aa-cod">${esc(a.cod)}</span><span class="muted">${fechaCorta(a.ts)}</span>${chipCVSS(a.cvss)}
