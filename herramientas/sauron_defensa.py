@@ -79,7 +79,8 @@ LISTAS_AMENAZAS = [
     ("Emerging Threats", "https://rules.emergingthreats.net/blockrules/compromised-ips.txt", "equipo comprometido", 3),
     ("CINS Army", "https://cinsscore.com/list/ci-badguys.txt", "atacante activo en internet", 3),
     ("blocklist.de", "https://lists.blocklist.de/lists/all.txt", "ataques reportados (SSH, correo, web)", 2),
-    ("Tor (nodo de salida)", "https://check.torproject.org/torbulkexitlist", "anonimización: no es malicioso por sí solo", 1),
+    # la lista oficial (check.torproject.org) suele quedar bloqueada por el filtro web; se usa la réplica que se actualiza cada hora
+    ("Tor (nodo de salida)", "https://raw.githubusercontent.com/SecOps-Institute/Tor-IP-Addresses/master/tor-exit-nodes.lst", "anonimización: no es malicioso por sí solo", 1),
 ]
 # marca comercial a partir de dominios, dueño de la red o DNS inverso
 MARCAS = [
@@ -395,7 +396,8 @@ class Avisos:
         return out
 
     def estado(self):
-        return {"teams": bool((self.cfg.get("teams") or {}).get("webhook")), "umbral": int(self.cfg.get("umbral", 3)),
+        c = self.cfg.get("correo") or {}
+        return {"teams": bool((self.cfg.get("teams") or {}).get("webhook")), "correo": bool(c.get("host") and c.get("para")), "umbral": int(self.cfg.get("umbral", 3)),
                 "enviados": list(self.envios)[-20:], "error": self.ultimo_error}
 
     def enviar(self, titulo, lineas, sev=3, hechos=None, prueba=False):
@@ -423,8 +425,40 @@ class Avisos:
             except Exception as e:
                 self.ultimo_error = f"{tipo}: {str(e)[:150]}"
                 log(f"Avisos: no se pudo enviar a {tipo}: {e}")
+        c = self.cfg.get("correo") or {}
+        if c.get("host") and c.get("para"):
+            try:
+                self._correo(c, titulo, lineas, hechos, enlace)
+                ok_alguno = True
+            except Exception as e:
+                self.ultimo_error = f"correo: {str(e)[:150]}"
+                log(f"Avisos: no se pudo enviar el correo: {e}")
         self.envios.append({"ts": ahora(), "titulo": titulo, "ok": ok_alguno, "sev": sev})
         return ok_alguno
+
+    def _correo(self, c, titulo, lineas, hechos, enlace):
+        """Aviso por correo (SMTP): llega al celular con Outlook. Útil mientras no haya webhook de Teams."""
+        import smtplib
+        from email.message import EmailMessage
+        g = self.srv.secretos.obtener
+        m = EmailMessage()
+        m["Subject"] = re.sub(r"[*_]", "", titulo)
+        m["From"] = g(c.get("de")) or g(c.get("usuario"))
+        m["To"] = ", ".join(c["para"] if isinstance(c["para"], list) else [c["para"]])
+        texto = "\n".join(re.sub(r"[*_]", "", l) for l in lineas if l)
+        if hechos:
+            texto += "\n\n" + "\n".join(f"{k}: {v}" for k, v in hechos if v not in (None, ""))
+        m.set_content(texto + f"\n\nAbrir SAURON OFICIAL: {enlace}\n")
+        host, puerto = g(c["host"]), int(g(c.get("puerto")) or 587)
+        s = smtplib.SMTP_SSL(host, puerto, timeout=30) if puerto == 465 else smtplib.SMTP(host, puerto, timeout=30)
+        try:
+            if puerto != 465:
+                s.starttls()
+            if c.get("usuario"):
+                s.login(g(c["usuario"]), g(c["clave"]))
+            s.send_message(m)
+        finally:
+            s.quit()
 
 
 # ====================================================================== conectores de respuesta (escritura acotada)
