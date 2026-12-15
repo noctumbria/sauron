@@ -1,4 +1,4 @@
-// Prueba el motor de VIGÍA en Node con los archivos de muestras/ (o los que se pasen).
+// Prueba el motor de SAURON en Node con los archivos de muestras/ (o los que se pasen).
 // Uso:  node herramientas/probar_motor.js [archivo ...]
 process.env.TZ = process.env.TZ || "America/Santiago";
 const fs = require("fs");
@@ -8,7 +8,7 @@ for (const f of ["nucleo", "parsers", "detectores", "correlacion"]) {
   // eslint-disable-next-line no-eval
   (0, eval)(fs.readFileSync(path.join(RAIZ, "js", f + ".js"), "utf8"));
 }
-const V = globalThis.VIGIA;
+const V = globalThis.SAURON;
 
 const args = process.argv.slice(2).filter((a) => !a.startsWith("--"));
 const archivos = args.length ? args : fs.readdirSync(path.join(RAIZ, "muestras")).map((f) => path.join(RAIZ, "muestras", f));

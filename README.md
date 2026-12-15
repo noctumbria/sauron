@@ -1,67 +1,90 @@
-# VIGÍA — Correlador de registros SOC
+# SAURON — Centro de operaciones de seguridad
 
-**Ver en línea:** https://noctumbria.github.io/vigia/ · **Presentación guiada:** https://noctumbria.github.io/vigia/#presentacion
+**Consola en línea (modo análisis y demostración):** https://noctumbria.github.io/sauron/ · **Presentación guiada:** https://noctumbria.github.io/sauron/#presentacion
 
-VIGÍA convierte miles de líneas de registros en **incidentes con su historia de ataque**: quién entró, por dónde, qué hizo y en qué orden.
-Es un solo archivo HTML que corre en el navegador. **No usa servidor y la evidencia no sale del equipo.** Opcionalmente consulta la reputación en **VirusTotal** a través de un puente local.
+SAURON vigila la red en **tiempo real y en solo lectura**: junta lo que registran el firewall, los controladores de dominio, Active Directory, los servidores Linux, el antivirus y Entra ID. Pasa cada evento por **10 agentes de detección**, correlaciona los hallazgos en **incidentes con su historia de ataque** (puntaje explicado, paciente cero, técnicas MITRE ATT&CK) y mide la **postura de seguridad** del directorio y la nube.
 
-## Cómo se usa
+## Cómo está armado
 
-1. Abre el link de arriba en Edge o Chrome. También puedes descargar `index.html` y abrirlo sin conexión.
-2. Arrastra los registros: FortiGate, eventos de Windows, `auth.log` de Linux, inicios de sesión de Entra ID, auditoría de Microsoft 365, CEF de Bitdefender, JSON y listas de IOC.
-3. En **Incidentes** está el puntaje de 0 a 100 con su explicación, el paciente cero (P0), la reproducción del ataque paso a paso y la línea de tiempo con MITRE ATT&CK.
-4. Haz el triage (estado, responsable, notas, posible impacto en datos personales) y descarga el **informe del incidente** y el **manifiesto SHA-256**.
+```
+ FortiGate ─┐  API REST
+ DC (AD) ───┤  WinRM: eventos de seguridad          ┌──────────────────────────┐        ┌─────────────────────────┐
+ AD ────────┤  LDAP: inventario y postura           │  Servicio colector       │  HTTP  │  Consola SAURON         │
+ Linux ─────┼─────────────────────────────────────► │  sauron_servicio.py      │ ─────► │  (navegador o app)      │
+ Bitdefender┤  API: cuarentenas, equipos            │  solo lectura · 127.0.0.1│        │  detección, correlación,│
+ Entra ID ──┤  Graph: roles, cuentas, invitados     │  credenciales en memoria │        │  postura, triage        │
+ Syslog ────┘  (opcional)                           └──────────────────────────┘        └─────────────────────────┘
+```
 
-**◉ Presentación guiada** recorre todo en 16 pasos con un ataque ficticio: usuarios por rol e IPs de documentación (RFC 5737).
-Se avanza con las flechas del teclado, con los botones o con un control de presentaciones. Esc la cierra.
+Es la misma arquitectura de los SOC comerciales: **un colector instalado** cerca de las fuentes y **una consola web**. La consola se puede usar en el navegador o **instalar como aplicación de escritorio**, con su ícono y su ventana propia.
 
-## Qué hace por dentro
+## Instalación (Windows, sin privilegios de administrador)
 
-| Pieza | Detalle |
-|---|---|
-| Lectores (`js/parsers.js`) | Reconocen el formato solos y normalizan todo a un mismo esquema. Asocian la IP del túnel VPN con su usuario y una IP interna con el nombre del equipo. |
-| 10 agentes (`js/detectores.js`) | Credenciales (fuerza bruta, spraying, bombardeo MFA, éxito posterior) · accesos anómalos · reconocimiento · privilegios y persistencia · movimiento lateral · exfiltración y C2 (volumen, beaconing, DNS malicioso) · IOC · alertas de las fuentes · reputación en VirusTotal · reglas propias |
-| Correlación (`js/correlacion.js`) | Une detecciones que comparten IP, cuenta, equipo o dominio dentro de una ventana de tiempo. Calcula el puntaje con su desglose, el paciente cero y el origen externo. |
-| Forense | La política del documento solo permite conectarse a `127.0.0.1` (el puente de VirusTotal, si lo activas): la página no puede enviar nada a internet. Los originales no se modifican. El SHA-256 se calcula sobre los bytes originales. |
+1. Python 3.9 o superior.
+2. Copia `herramientas/config.ejemplo.json` a `%USERPROFILE%\.sauron\config.json` y completa las fuentes. Los secretos **no se escriben ahí**: se indican como referencia a una variable de entorno, a una bóveda de claves (`pass.py`) o a un archivo `.env`.
+3. Ejecuta `powershell -ExecutionPolicy Bypass -File herramientas\instalar_sauron.ps1`. El instalador:
+   - instala `pywinrm` si falta;
+   - registra una tarea que inicia el colector al iniciar sesión y lo reinicia si se cae;
+   - crea el acceso directo **SAURON** en el menú Inicio y en el escritorio, que abre la consola como aplicación.
 
-Los umbrales, las redes internas, los IOC, las entidades confiables y las reglas propias se cambian en **⚙ Ajustes**. Se guardan solo en tu navegador.
+   Para quitarlo: `instalar_sauron.ps1 -Desinstalar`.
+4. Para probar cada fuente una vez: `python herramientas\sauron_servicio.py --probar`.
 
-## VirusTotal: análisis continuo
+También puedes usar `SAURON.cmd`: levanta el colector, si no está corriendo, y abre la consola.
 
-VirusTotal no acepta consultas directas desde una página web, y una API key no debe quedar dentro de una página. Por eso VIGÍA trae un **puente local**, `herramientas/vigia_puente.py`: solo biblioteca estándar de Python, corre en tu equipo y escucha únicamente en `127.0.0.1`.
+## Qué mira cada fuente
 
-1. Crea una cuenta gratuita en virustotal.com y copia **tu propia** API key.
-2. Ejecuta `python herramientas/vigia_puente.py`. La primera vez pide la key y puede guardarla en `%USERPROFILE%\.vigia\`, fuera del repositorio. También puedes usar la variable `VT_API_KEY`.
-3. En VIGÍA, entra a **⚙ Ajustes → Consultar VirusTotal**.
+| Fuente | Cómo | Qué entrega |
+|---|---|---|
+| FortiGate | API REST cada 20 s | Eventos de VPN y accesos administrativos, DNS y web bloqueados, tráfico denegado, subidas grandes, IPS, antivirus |
+| Controladores de dominio | WinRM cada 30 s | 4624/4625, fallas NTLM (4776), altas en grupos, cuentas creadas o rehabilitadas, tareas y servicios nuevos, borrado del registro, cambios de auditoría |
+| Active Directory | LDAP cada 10 min | Inventario, grupos privilegiados (con anidamiento), postura y **cambios** entre lecturas (cuentas nuevas, altas en grupos privilegiados) |
+| Linux | SSH + journalctl cada 30 s | sshd, sudo, su, useradd y usermod. Filtra el rastro del propio colector |
+| Bitdefender GravityZone | API cada 2 min | Amenazas en cuarentena, equipos sin agente y sistemas operativos |
+| Entra ID | Graph cada 10 min | Roles administrativos, cuentas, invitados y cambios. Los inicios de sesión exigen licencia Entra ID P1 |
+| Syslog (opcional) | UDP/TCP 5514 | 100 % del tráfico del FortiGate, rsyslog de Linux y CEF |
+| VirusTotal (opcional) | API v3 con cuota | Reputación de IP, dominios y hashes |
 
-Qué hace en forma continua:
-- Consulta las IP públicas, los dominios y los hashes de la evidencia, partiendo por los incidentes más graves, y recalcula los incidentes con cada resultado.
-- Agrega lo malicioso como hallazgo del agente **Reputación en VirusTotal**, con su puntaje.
-- Vuelve a consultar los resultados que tienen más de 24 h (configurable) mientras la página esté abierta.
-- Con `--vigilar "C:\carpeta"` revisa cada 20 s los archivos nuevos de esa carpeta y consulta su hash.
-- Para los archivos que se arrastran y no son registros, consulta su hash sin subirlos nunca.
+## Lo que detecta
 
-El puente respeta la cuota gratuita (4 por minuto y 500 por día), guarda un caché local y rechaza orígenes web ajenos. A VirusTotal solo salen indicadores, nunca los registros ni los archivos. La API pública está limitada a uso no comercial: para uso en una empresa corresponde una licencia.
+- **Credenciales:** fuerza bruta, password spraying, bombardeo MFA, contraseña errónea repetida (por ejemplo, una clave vieja guardada en un servicio) y acceso exitoso justo después.
+- **Accesos anómalos:** desde otro país, viaje imposible, acceso remoto fuera de horario.
+- **Privilegios y persistencia:** altas en grupos privilegiados, cuentas creadas o rehabilitadas, servicios y tareas nuevas, borrado de registros, ráfagas de cambios de auditoría (conflictos de GPO).
+- **Movimiento lateral, reconocimiento y escaneos.**
+- **Exfiltración:**
+  - salidas de datos, contando cada sesión una sola vez;
+  - subidas a servicios de **IA generativa**;
+  - RDP hacia internet;
+  - beaconing;
+  - dominios maliciosos y evasión del filtro web.
+- **Indicadores de compromiso, reputación en VirusTotal, alertas de las fuentes y reglas propias.**
+
+La **postura** revisa cuentas inactivas, claves que no vencen, kerberoasting, AS-REP roasting, exceso de administradores, la edad de la clave de krbtgt, la política de contraseñas, los sistemas sin soporte, los equipos sin antivirus y los administradores globales e invitados de Entra ID. La nota va de 0 a 100 y cada hallazgo trae qué hacer.
+
+## Seguridad y privacidad
+
+- **Solo lectura:** ningún conector escribe en las fuentes.
+- **Credenciales:** se resuelven al arrancar desde la bóveda, una variable de entorno o el `.env`, viven solo en memoria y no se registran.
+- **Alcance del colector:** escucha únicamente en `127.0.0.1` y valida origen y host, para evitar DNS rebinding.
+- **Política de la consola:** solo puede hablar con el colector local.
+- **Datos:** los registros quedan en el equipo, en memoria y en `%USERPROFILE%\.sauron\estado`. Nada se sube a internet.
+- **Privacidad al proyectar:** el botón **◐ Privacidad** oculta los nombres de cuentas y correos.
+- **Repositorio:** no contiene configuración ni datos de ninguna organización. La configuración real vive en `%USERPROFILE%\.sauron`.
 
 ## Desarrollo
 
 ```
-python herramientas/generar_escenario.py   # regenera muestras/ y js/escenario-demo.js
-node   herramientas/probar_motor.js [arch]  # prueba el motor en consola (sin archivos: usa muestras/)
-python herramientas/construir.py            # arma index.html autocontenido (con CSP), que es lo que se publica
+python herramientas/generar_escenario.py   # escenario de demostración (ficticio)
+node   herramientas/probar_motor.js         # motor de detección en consola
+python herramientas/construir.py            # arma index.html (consola autocontenida, con CSP)
+python herramientas/sauron_servicio.py --probar
 ```
 
-`dev.html` carga los JS sueltos y sirve para desarrollar. Después de cada cambio hay que correr `construir.py`.
+`dev.html` carga los JS sueltos y sirve para desarrollar. Después de cada cambio, corre `construir.py`.
 
-## Sacar los registros
+## Límites conocidos
 
-- **Windows (controlador de dominio o servidores):** `herramientas\exportar_eventos_windows.ps1 -Horas 48`. Es de solo lectura y requiere permiso para leer el registro Security. Usa `-SinInicios` si hay demasiados 4624.
-- **FortiGate:** Log & Report → *Download raw log*, o el archivo del servidor syslog.
-- **Entra ID:** Registros de inicio de sesión → Descargar CSV/JSON.
-- **Microsoft 365:** Purview → Auditoría → Exportar.
-
-## Límites
-
-- Las detecciones orientan la investigación, no la cierran: confirma cada hallazgo contra la evidencia original.
-- No trae GeoIP local: el país sale del propio registro (Entra ID, campo `srccountry` del FortiGate).
-- Los archivos muy grandes (cientos de MB) se procesan en la memoria del navegador.
+- Por API, el FortiGate entrega solo un minuto o dos de tráfico en memoria. Para ver el 100 % del tráfico y detectar beaconing, envía su syslog al colector (`syslog` en la configuración).
+- Sin Entra ID P1, Graph no entrega los inicios de sesión de la nube.
+- Las detecciones orientan la investigación: confirma cada hallazgo contra la evidencia original.
+- Para un SOC 24/7, el colector debe correr en un servidor siempre encendido y no en un notebook.

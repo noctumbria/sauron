@@ -1,7 +1,7 @@
-/* VIGÍA — vistas SVG: anillo de puntaje, mapa de agentes (Sankey) y grafo de ataque reproducible. */
+/* SAURON — vistas SVG: anillo de puntaje, mapa de agentes (Sankey) y grafo de ataque reproducible. */
 (function (g) {
   "use strict";
-  const V = g.VIGIA;
+  const V = g.SAURON;
   const NS = "http://www.w3.org/2000/svg";
   const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
   const SEVCOL = () => ({ 1: css("--s1"), 2: css("--s2"), 3: css("--s3"), 4: css("--s4") });
@@ -210,11 +210,11 @@
       const col = colorEntidad(n, cfg);
       const g0 = el("g", { class: "nodo", transform: `translate(${n.x},${n.y})`, style: `color:${col}` }, gn);
       if (inc.p0 && n.k === inc.p0.k) el("circle", { r: R + 3, class: "halo" }, g0);
-      el("circle", { r: R, class: "base", fill: "#0d1528", stroke: col }, g0);
+      el("circle", { r: R, class: "base", fill: "#140b0d", stroke: col }, g0);
       el("path", { d: ICONOS[claveIcono(n, cfg)], transform: "translate(-8.5,-8.5) scale(0.71)", fill: "none", stroke: col, "stroke-width": 2.1, "stroke-linecap": "round", "stroke-linejoin": "round" }, g0);
       el("text", { class: "lb", y: R + 14 }, g0).textContent = n.t === "hash" ? n.v.slice(0, 10) + "…" : corta(n.v, 24);
       if (n.alias && n.alias.length) el("text", { class: "al", y: R + 27 }, g0).textContent = corta(n.alias.join(", "), 30);
-      const badge = inc.p0 && n.k === inc.p0.k ? ["P0", css("--s4")] : inc.origen && n.k === inc.origen.k ? ["ORIGEN", "#c2551f"] : null;
+      const badge = inc.p0 && n.k === inc.p0.k ? ["P0", css("--s4")] : inc.origen && n.k === inc.origen.k ? ["ORIGEN", "#9d1d2b"] : null;
       if (badge) {
         const b = el("g", { class: "badge", transform: `translate(0,${-R - 12})` }, g0);
         const w = badge[0].length * 7 + 12;

@@ -1,10 +1,10 @@
 ﻿<#
 .SYNOPSIS
-  Exporta eventos de seguridad de Windows a CSV para analizarlos en VIGÍA. SOLO LECTURA.
+  Exporta eventos de seguridad de Windows a CSV para analizarlos en SAURON. SOLO LECTURA.
 
 .DESCRIPTION
   Lee los registros Security y System (no los modifica ni los borra) y deja un CSV con
-  los campos que VIGÍA necesita. Al final muestra el SHA-256 del archivo generado para
+  los campos que SAURON necesita. Al final muestra el SHA-256 del archivo generado para
   la cadena de custodia.
 
   Requiere: PowerShell 5.1 o superior, permiso de lectura del registro de seguridad
@@ -21,7 +21,7 @@ param(
   [string]$Salida = "",
   [int]$MaxEventos = 200000,
   # Omite los 4624 (inicios de sesión correctos), que en un DC pueden ser cientos de miles.
-  # Sin ellos VIGÍA no puede ver "acceso tras fuerza bruta" ni movimiento lateral en Windows.
+  # Sin ellos SAURON no puede ver "acceso tras fuerza bruta" ni movimiento lateral en Windows.
   [switch]$SinInicios
 )
 
@@ -92,4 +92,4 @@ $h = Get-FileHash -Algorithm SHA256 -Path $Salida
 Write-Host ""
 Write-Host "Listo: $Salida" -ForegroundColor Green
 Write-Host ("  {0} filas  ·  SHA-256 {1}" -f @($filas).Count, $h.Hash.ToLower())
-Write-Host "  Arrástralo a VIGÍA junto con los demás registros."
+Write-Host "  Arrástralo a SAURON junto con los demás registros."

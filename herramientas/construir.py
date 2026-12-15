@@ -1,4 +1,4 @@
-"""Arma VIGÍA en un solo archivo autocontenido: index.html (lo que publica GitHub Pages).
+"""Arma SAURON en un solo archivo autocontenido: index.html (lo que publica GitHub Pages).
 
 - Toma dev.html (la página de desarrollo, que carga css/ y js/ sueltos) e incrusta todo.
 - Agrega una Content-Security-Policy que prohíbe toda conexión de red salvo al puente local
@@ -16,8 +16,8 @@ RAIZ = os.path.dirname(AQUI)
 SIN_DEMO = "--sin-demo" in sys.argv
 
 CSP = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
-       "img-src data: blob:; connect-src http://127.0.0.1:* http://localhost:*; font-src 'none'; media-src 'none'; "
-       "object-src 'none'; frame-src 'none'; worker-src 'none'; form-action 'none'; base-uri 'none'")
+       "img-src data: blob:; connect-src 'self' http://127.0.0.1:* http://localhost:*; font-src 'none'; media-src 'none'; "
+       "object-src 'none'; frame-src 'none'; worker-src 'self'; manifest-src 'self'; form-action 'none'; base-uri 'none'")
 
 
 def leer(rel):

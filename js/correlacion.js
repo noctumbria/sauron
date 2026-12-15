@@ -1,7 +1,7 @@
-/* VIGÍA — correlación: detecciones -> incidentes con puntaje, paciente cero e historia. */
+/* SAURON — correlación: detecciones -> incidentes con puntaje, paciente cero e historia. */
 (function (g) {
   "use strict";
-  const V = g.VIGIA;
+  const V = g.SAURON;
 
   const PESO = { 1: 0.1, 2: 0.25, 3: 0.45, 4: 0.7 };
   const ETQ_TIPO = { ip: "IP", usuario: "Cuenta", host: "Equipo", dominio: "Dominio", hash: "Hash" };
@@ -14,7 +14,7 @@
   }
 
   /**
-   * @param detecciones salida de VIGIA.detectar
+   * @param detecciones salida de SAURON.detectar
    * @param ctx { cfg (preparada), ipHost }
    */
   function correlacionar(detecciones, ctx) {
@@ -103,15 +103,18 @@
       const origen = Object.values(ents).filter((e) => e.roles.has("origen") && e.t === "ip" && !c.interno(e.v)).sort((a, b) => a.primera - b.primera)[0] || null;
       const propias = dets.filter((d) => d.detector !== "virustotal"); // el título lo da lo observado, no la reputación
       const top = [...(propias.length ? propias : dets)].sort((a, b) => b.sev - a.sev || a.ts - b.ts)[0];
+      // «Paciente cero» y «Compromiso» solo si hay evidencia de acceso logrado; si no, se habla del activo más afectado
+      const principal = p0;
+      if (!comp) { p0 = null; p0motivo = ""; }
       const titulo = tacticas.length >= 3
-        ? `${p0 ? `Compromiso de ${p0.v}` : "Cadena de ataque"}: ${(tacticas.length > 4 ? [tacticas[0], tacticas[1], null, tacticas[tacticas.length - 1]] : tacticas).map((t) => (t ? V.TACTICAS[t].n : "…")).join(" → ")}`
+        ? `${comp && p0 ? `Compromiso de ${p0.v}` : principal ? `Actividad encadenada en ${principal.v}` : "Cadena de actividad"}: ${(tacticas.length > 4 ? [tacticas[0], tacticas[1], null, tacticas[tacticas.length - 1]] : tacticas).map((t) => (t ? V.TACTICAS[t].n : "…")).join(" → ")}`
         : top.titulo;
-      const ts = dets[0].ts, tsFin = Math.max(...dets.map((d) => d.tsFin));
+      const ts = dets[0].ts, tsFin = V.rango(dets, (d) => d.tsFin).max;
       const nEventos = new Set(dets.flatMap((d) => d.eventos)).size;
       incidentes.push({
         id: "", titulo, score, banda: banda(score), partes, tacticas, fuentes, compromiso: comp, ts, tsFin,
         detecciones: dets, entidades: Object.values(ents).map((e) => Object.assign(e, { roles: [...e.roles] })),
-        aristas, p0, p0motivo, origen, nEventos,
+        aristas, p0, p0motivo, principal, origen, nEventos,
         detectores: [...new Set(dets.map((d) => d.detector))],
       });
     }

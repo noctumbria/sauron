@@ -1,4 +1,4 @@
-/* VIGÍA — detectores. Cada uno recibe los eventos normalizados y devuelve detecciones.
+/* SAURON — detectores. Cada uno recibe los eventos normalizados y devuelve detecciones.
  *
  * Detección:
  *  { id, detector, titulo, resumen, sev(1-4), ts, tsFin, tactica, tecnica, compromiso,
@@ -6,7 +6,7 @@
  */
 (function (g) {
   "use strict";
-  const V = g.VIGIA;
+  const V = g.SAURON;
   const { enRedes, parseCidr, fmtBytes, fmtDur, normUsuario } = V;
 
   // ------------------------------------------------------------------ MITRE ATT&CK
@@ -27,7 +27,7 @@
     "T1071.001": "Protocolos web (C2)", "T1071.004": "DNS (C2)", T1071: "Protocolo de capa de aplicación",
     T1048: "Exfiltración por protocolo alternativo", "T1114.003": "Regla de reenvío de correo",
     "T1564.008": "Reglas para ocultar correo", T1560: "Archivar datos recolectados", T1105: "Transferencia de herramientas",
-    T1190: "Explotación de aplicación expuesta",
+    T1190: "Explotación de aplicación expuesta", T1567: "Exfiltración por servicio web", "T1021.001": "Escritorio remoto (RDP)",
   };
   const SEV = { 1: "Baja", 2: "Media", 3: "Alta", 4: "Crítica" };
 
@@ -39,7 +39,7 @@
     fbIntentos: 8, fbVentanaMin: 10, sprayUsuarios: 5, mfaFallas: 3, exitoTrasMin: 30,
     escaneoPuertos: 15, escaneoHosts: 20, lateralEquipos: 3, exfilMB: 200, beaconMin: 8,
     ventanaCorrelacionH: 6,
-    ioc: "", reglas: "", confiables: "", noEnlazar: "", dominiosPropios: "",
+    ioc: "", reglas: "", confiables: "", noEnlazar: "", dominiosPropios: "", dnsInternos: "", destinosConfiables: "",
     vtActivo: false, vtPuente: "http://127.0.0.1:8765", vtTTLh: 24, vtMax: 60, vtUmbral: 3,
   };
 
@@ -52,6 +52,8 @@
     c._confiables = new Set(lista(c.confiables).map((x) => x.toLowerCase()));
     c._noEnlazar = new Set(lista(c.noEnlazar).map((x) => x.toLowerCase()));
     c._dominios = new Set(lista(c.dominiosPropios).map((x) => x.toLowerCase()));
+    c._dnsInternos = new Set(lista(c.dnsInternos));
+    c._destConf = lista(c.destinosConfiables).map(parseCidr).filter(Boolean);
     c.interno = (ip) => !!ip && enRedes(ip, c._redes);
     return c;
   }
@@ -60,8 +62,7 @@
   let _n = 0;
   function det(o) {
     _n++;
-    const ts = Math.min(...o.eventos.map((e) => e.ts));
-    const tsFin = Math.max(...o.eventos.map((e) => e.ts));
+    const { min: ts, max: tsFin } = V.rango(o.eventos, (e) => e.ts);
     const ents = [];
     const vistos = new Set();
     for (const x of o.entidades || []) {
@@ -148,6 +149,18 @@
           titulo: `Fuerza bruta distribuida contra la cuenta ${r.k}`,
           resumen: `${r.ev.length} fallas desde ${ips.length} IP distintas: ${lista(ips)}.`,
           entidades: [{ t: "usuario", v: r.k, rol: "objetivo" }, ...ips.slice(0, 8).map((ip) => ({ t: "ip", v: ip, rol: "origen" }))],
+        }));
+      }
+      // Contraseña errónea repetida en una cuenta (sin IP de origen: NTLM 4776, sudo…) — típico de una clave vieja guardada o de un ataque
+      const sinIP = fallas.filter((e) => !e.srcip && e.usuario && !usados.has(e));
+      for (const r of rafagas(sinIP, (e) => e.usuario, gap)) {
+        if (r.ev.length < c.fbIntentos) continue;
+        const equipos = uniq(r.ev.map((e) => e.srcHost));
+        out.push(det({
+          detector: this.id, eventos: r.ev, tactica: "TA0006", tecnica: "T1110", sev: r.ev.length >= c.fbIntentos * 4 ? 3 : 2,
+          titulo: `Contraseña errónea repetida: ${r.k} (${r.ev.length} intentos)`,
+          resumen: `${r.ev.length} intentos fallidos en ${fmtDur(r.ev[r.ev.length - 1].ts - r.ev[0].ts)}${equipos.length ? ` desde ${lista(equipos, 4)}` : ""}. Suele ser una sesión o un servicio con la clave antigua guardada; si no, un intento de adivinarla.`,
+          entidades: [{ t: "usuario", v: r.k, rol: "objetivo" }, ...equipos.slice(0, 4).map((h) => ({ t: "host", v: h, rol: "origen" })), ...uniq(r.ev.map((e) => e.host)).map((h) => ({ t: "host", v: h, rol: "rel" }))],
         }));
       }
       // Bombardeo MFA
@@ -266,7 +279,7 @@
 
   // =================================================================== D4 privilegios y persistencia
   const RE_GRUPO_PRIV = /admin|administrador|domain admins|enterprise|schema|backup operators|account operators|server operators|remote desktop|escritorio remoto|^sudo$|^wheel$|^exc-/i;
-  const RE_GRUPO_TOP = /domain admins|admins\. del dominio|enterprise admins|schema admins/i;
+  const RE_GRUPO_TOP = /domain admins|admins\. del dominio|enterprise admins|schema admins|administradores de empresas|administradores de esquema/i;
   const privilegios = {
     id: "privilegios", nombre: "Privilegios y persistencia", icono: "corona",
     descripcion: "Cuentas nuevas, altas en grupos privilegiados, servicios, tareas, sudo sospechoso, borrado de registros y reglas de correo.",
@@ -279,7 +292,16 @@
             titulo: `Cuenta creada: ${e.usuario}${e.actor ? ` (por ${e.actor})` : ""}`,
             resumen: `${e.host ? `En ${e.host}. ` : ""}${fuera ? "Fuera de horario. " : ""}Verifica que exista una solicitud de alta.`,
             entidades: [{ t: "usuario", v: e.usuario, rol: "objetivo" }, { t: "usuario", v: e.actor, rol: "origen" }, { t: "host", v: e.host, rol: "rel" }] }));
-        } else if (e.tipo === "grupo-alta" && RE_GRUPO_PRIV.test(e.extra.grupo || "")) {
+        } else if (e.tipo === "cuenta-habilitada") {
+          out.push(det({ detector: this.id, eventos: [e], tactica: "TA0003", tecnica: "T1098", sev: 2, titulo: `Cuenta rehabilitada: ${e.usuario}`,
+            resumen: `${e.detalle}. Verifica que haya una solicitud que lo respalde.`, entidades: [{ t: "usuario", v: e.usuario, rol: "objetivo" }, { t: "host", v: e.host, rol: "rel" }] }));
+        } else if (e.tipo === "clave-no-vence") {
+          out.push(det({ detector: this.id, eventos: [e], tactica: "TA0003", tecnica: "T1098", sev: 2, titulo: `Contraseña marcada para no vencer: ${e.usuario}`,
+            resumen: e.detalle, entidades: [{ t: "usuario", v: e.usuario, rol: "objetivo" }] }));
+        } else if (e.tipo === "equipo-creado") {
+          out.push(det({ detector: this.id, eventos: [e], tactica: "TA0003", tecnica: "", sev: 1, titulo: `Equipo nuevo en el dominio: ${e.host}`,
+            resumen: e.detalle, entidades: [{ t: "host", v: e.host, rol: "objetivo" }] }));
+        } else if (e.tipo === "grupo-alta" && (e.extra.privilegiado || RE_GRUPO_PRIV.test(e.extra.grupo || ""))) {
           const top = RE_GRUPO_TOP.test(e.extra.grupo);
           out.push(det({ detector: this.id, eventos: [e], tactica: "TA0004", tecnica: "T1098", sev: top ? 4 : 3,
             titulo: `Alta en grupo privilegiado «${e.extra.grupo}»: ${e.usuario}`,
@@ -302,9 +324,7 @@
             resumen: `${e.actor ? `Cuenta: ${e.actor}. ` : ""}Borrar el registro es una acción típica para ocultar rastros: preserva la evidencia de otras fuentes.`,
             entidades: [{ t: "host", v: e.host, rol: "objetivo" }, { t: "usuario", v: e.actor, rol: "origen" }] }));
         } else if (e.tipo === "politica-auditoria") {
-          out.push(det({ detector: this.id, eventos: [e], tactica: "TA0005", tecnica: "T1562.002", sev: 3,
-            titulo: `Cambio en la política de auditoría de ${e.host}`, resumen: e.actor ? `Cuenta: ${e.actor}.` : "",
-            entidades: [{ t: "host", v: e.host, rol: "objetivo" }, { t: "usuario", v: e.actor, rol: "origen" }] }));
+          continue; // se agrupan más abajo: un DC con GPO en conflicto genera cientos por hora
         } else if (e.tipo === "sudo") {
           const cmd = e.extra.comando || e.detalle;
           let r = null;
@@ -329,9 +349,16 @@
             entidades: [{ t: "usuario", v: e.usuario, rol: "objetivo" }, { t: "ip", v: e.srcip, rol: "origen" }, domDest ? { t: "dominio", v: domDest, rol: "objetivo" } : null] }));
         } else if (e.tipo === "permiso-buzon" || e.tipo === "rol-admin") {
           out.push(det({ detector: this.id, eventos: [e], tactica: "TA0004", tecnica: e.tipo === "rol-admin" ? "T1098.003" : "T1098.002", sev: e.tipo === "rol-admin" ? 3 : 2,
-            titulo: `${e.tipo === "rol-admin" ? "Rol administrativo asignado" : "Permiso sobre buzón ajeno"}: ${e.usuario}`, resumen: e.detalle,
-            entidades: [{ t: "usuario", v: e.usuario, rol: "origen" }, { t: "ip", v: e.srcip, rol: "origen" }] }));
+            titulo: `${e.tipo === "rol-admin" ? "Rol administrativo asignado" : "Permiso sobre buzón ajeno"}: ${e.usuario}${e.extra.grupo ? ` («${e.extra.grupo}»)` : ""}`, resumen: e.detalle,
+            entidades: [{ t: "usuario", v: e.usuario, rol: "objetivo" }, { t: "ip", v: e.srcip, rol: "origen" }] }));
         }
+      }
+      for (const r of rafagas(E.filter((e) => e.tipo === "politica-auditoria"), (e) => e.host, 3600e3)) {
+        const muchos = r.ev.length >= 20;
+        out.push(det({ detector: this.id, eventos: r.ev, tactica: "TA0005", tecnica: "T1562.002", sev: muchos ? 2 : 3,
+          titulo: `${r.ev.length} cambio(s) en la política de auditoría de ${r.k}`,
+          resumen: muchos ? "Cambios repetidos y automáticos: suele ser un conflicto entre GPO que reescriben la auditoría una y otra vez. Revisar las GPO aplicadas al DC." : `Cuenta: ${uniq(r.ev.map((e) => e.actor)).join(", ") || "s/i"}.`,
+          entidades: [{ t: "host", v: r.k, rol: "objetivo" }, ...uniq(r.ev.map((e) => e.actor)).slice(0, 3).map((u) => ({ t: "usuario", v: u, rol: "origen" }))] }));
       }
       return out;
     },
@@ -363,23 +390,56 @@
 
   // =================================================================== D6 exfiltración y C2
   const RE_CAT_MAL = /malicious|malware|phishing|botnet|c&c|command and control|spyware|newly observed|dynamic dns|proxy avoidance|ransom/i;
+  const RE_CAT_GRAVE = /malicious|malware|phishing|botnet|c&c|command and control|spyware|ransom/i;
+  const RE_APP_IA = /openai|chatgpt|anthropic|claude|gemini|bard|copilot|deepseek|perplexity|mistral|poe\b/i;
+  const RE_APP_GENERICA = /^(quic|ssl|https?|tls|unknown|unscanned|tcp|udp)/i;
   const exfiltracion = {
     id: "exfiltracion", nombre: "Exfiltración y C2", icono: "salida",
     descripcion: "Salidas masivas de datos, comunicaciones periódicas (beaconing) y dominios maliciosos.",
     run(E, c) {
       const out = [];
-      const salientes = E.filter((e) => e.tipo === "trafico" && e.accion === "permitido" && c.interno(e.srcip) && e.dstip && !c.interno(e.dstip));
-      // volumen
+      const salientes = E.filter((e) => e.tipo === "trafico" && e.accion === "permitido" && c.interno(e.srcip) && e.dstip && !c.interno(e.dstip) && !enRedes(e.dstip, c._destConf));
+      // Volumen: el FortiGate registra una sesión larga varias veces con bytes acumulados; cada sesión se cuenta una sola vez
+      const bytesSesiones = (evs) => {
+        const ses = new Map();
+        for (const e of evs) {
+          const k = e.extra.sesion || e.raw;
+          const s = ses.get(k) || { delta: 0, conDelta: false, max: 0 };
+          if (e.extra.delta !== null && e.extra.delta !== undefined) { s.delta += e.extra.delta; s.conDelta = true; }
+          s.max = Math.max(s.max, e.bytesOut || 0);
+          ses.set(k, s);
+        }
+        let t = 0; for (const s of ses.values()) t += s.conDelta ? Math.max(s.delta, 0) || s.max : s.max;
+        return { total: t, sesiones: ses.size };
+      };
       for (const r of rafagas(salientes, (e) => e.srcip + ">" + e.dstip, 60 * 60e3)) {
-        const total = r.ev.reduce((a, e) => a + (e.bytesOut || 0), 0);
+        const { total, sesiones } = bytesSesiones(r.ev);
         if (total < c.exfilMB * 1048576) continue;
         const [src, dst] = r.k.split(">");
+        const apps = uniq(r.ev.map((e) => e.extra.app)).filter((a) => !RE_APP_GENERICA.test(a));
+        const app = apps[0] || "";
+        const ia = RE_APP_IA.test(app);
         const grandes = r.ev.filter((e) => e.bytesOut > 1048576);
+        const sev = ia ? 2 : app ? 1 : total >= 5 * 1073741824 ? 4 : total >= 1073741824 ? 3 : 2;
         out.push(det({
-          detector: this.id, eventos: grandes.length ? grandes : r.ev, tactica: "TA0010", tecnica: "T1048", sev: total >= 1073741824 ? 4 : 3,
-          titulo: `Salida masiva de datos: ${fmtBytes(total)} de ${src} a ${dst}`,
-          resumen: `${r.ev.length} sesiones hacia ${dst}${r.ev[0].extra.paisDestino ? ` (${r.ev[0].extra.paisDestino})` : ""} en ${fmtDur(r.ev[r.ev.length - 1].ts - r.ev[0].ts)}.`,
+          detector: this.id, eventos: grandes.length ? grandes : r.ev, tactica: "TA0010", tecnica: app ? "T1567" : "T1048", sev,
+          titulo: ia ? `Subida a IA generativa: ${fmtBytes(total)} de ${src} a ${app}` : app ? `Subida grande a ${app}: ${fmtBytes(total)} desde ${src}` : `Salida masiva de datos: ${fmtBytes(total)} de ${src} a ${dst}`,
+          resumen: `${sesiones} sesión(es) hacia ${dst}${r.ev[0].extra.paisDestino ? ` (${r.ev[0].extra.paisDestino})` : ""} en ${fmtDur(r.ev[r.ev.length - 1].ts - r.ev[0].ts)}.` +
+            (ia ? " Información de la empresa enviada a un servicio de IA externo: revisar qué se compartió y si está permitido." : app ? " Servicio conocido identificado por el firewall; informativo salvo que el volumen no calce con el uso normal." : " Destino sin aplicación conocida: revisar qué equipo y qué proceso enviaron los datos."),
           entidades: [{ t: "ip", v: src, rol: "origen" }, { t: "ip", v: dst, rol: "objetivo" }],
+        }));
+      }
+      // Escritorio remoto (RDP) saliente hacia internet
+      const rdp = salientes.filter((e) => String(e.dport) === "3389" || /^RDP$/i.test(e.extra.app || ""));
+      for (const r of rafagas(rdp, (e) => e.dstip, 3600e3)) {
+        const srcs = uniq(r.ev.map((e) => e.srcip));
+        const corporativo = srcs.length >= 3; // varios equipos al mismo destino: casi siempre un servicio de la empresa
+        out.push(det({
+          detector: this.id, eventos: r.ev, tactica: "TA0008", tecnica: "T1021.001", sev: corporativo ? 1 : 2,
+          titulo: `Escritorio remoto (RDP) hacia ${r.k}: ${srcs.length} equipo(s)`,
+          resumen: `${r.ev.length} conexión(es) RDP desde ${lista(srcs, 5)}${r.ev[0].extra.paisDestino ? ` hacia ${r.ev[0].extra.paisDestino}` : ""}. ` +
+            (corporativo ? "Lo usan varios equipos: probablemente un servicio de la empresa (por ejemplo, un ERP en la nube). Confirmar y registrarlo como destino confiable." : "RDP hacia internet es una vía común de intrusión y de fuga: confirmar que sea soporte autorizado."),
+          entidades: [{ t: "ip", v: r.k, rol: "objetivo" }, ...(corporativo ? [] : srcs.slice(0, 4).map((s0) => ({ t: "ip", v: s0, rol: "origen" })))],
         }));
       }
       // beaconing
@@ -409,13 +469,16 @@
       }
       // DNS / web hacia dominios maliciosos
       const malos = E.filter((e) => (e.tipo === "dns" || e.tipo === "web") && e.dominio && RE_CAT_MAL.test(e.detalle));
-      for (const r of rafagas(malos, (e) => e.srcip + ">" + e.dominio, 3600e3)) {
+      for (const r of rafagas(malos, (e) => (c._dnsInternos.has(e.srcip) ? "dns" : e.srcip) + ">" + e.dominio, 3600e3)) {
         const e0 = r.ev[0];
+        const grave = RE_CAT_GRAVE.test(e0.detalle);
+        const reenviada = c._dnsInternos.has(e0.srcip);
         out.push(det({
-          detector: this.id, eventos: r.ev, tactica: "TA0011", tecnica: "T1071.004", sev: 3,
-          titulo: `Consulta a dominio malicioso: ${e0.dominio}`,
-          resumen: `${e0.srcip} consultó ${e0.dominio} ${r.ev.length} vez/veces (categoría: ${e0.detalle}). ${e0.accion === "bloqueo" ? "El firewall lo bloqueó, pero el equipo que preguntó probablemente está infectado." : "No fue bloqueado."}`,
-          entidades: [{ t: "ip", v: e0.srcip, rol: "origen" }, { t: "dominio", v: e0.dominio, rol: "objetivo" }],
+          detector: this.id, eventos: r.ev, tactica: grave ? "TA0011" : "TA0005", tecnica: grave ? "T1071.004" : "", sev: grave ? 3 : 1,
+          titulo: grave ? `Consulta a dominio malicioso: ${e0.dominio}` : `Intento de evadir el filtro web: ${e0.dominio}`,
+          resumen: `${reenviada ? `Consulta reenviada por el DNS interno ${e0.srcip}: el equipo que la originó aparece en el registro de ese DNS` : `${e0.srcip} consultó`} ${e0.dominio} ${r.ev.length} vez/veces (categoría: ${e0.detalle}). ` +
+            (grave ? (e0.accion === "bloqueo" ? "El firewall lo bloqueó, pero el equipo que preguntó probablemente está infectado." : "No fue bloqueado.") : "Es un servicio de privacidad o túnel que salta el filtrado (por ejemplo, iCloud Private Relay); más política que amenaza."),
+          entidades: [reenviada ? null : { t: "ip", v: e0.srcip, rol: "origen" }, { t: "dominio", v: e0.dominio, rol: "objetivo" }],
         }));
       }
       return out;
@@ -479,7 +542,7 @@
       for (const r of rafagas(ids, (e) => e.srcip + "|" + e.detalle, 3600e3)) {
         const e0 = r.ev[0];
         const ext = e0.srcip && !c.interno(e0.srcip);
-        const nivel = Math.max(...r.ev.map((e) => e.nivel), 1);
+        const nivel = Math.max(V.rango(r.ev, (e) => e.nivel).max, 1);
         const bloq = r.ev.every((e) => e.accion === "bloqueo");
         out.push(det({
           detector: this.id, eventos: r.ev, tactica: ext ? "TA0001" : "TA0002", tecnica: ext ? "T1190" : "", sev: Math.min(4, Math.max(1, bloq ? nivel - 1 : nivel)),
@@ -503,7 +566,7 @@
       for (const r of rafagas(otras, (e) => e.fuente + "|" + e.detalle, 3600e3)) {
         const e0 = r.ev[0];
         out.push(det({
-          detector: this.id, eventos: r.ev, tactica: "TA0002", tecnica: "", sev: Math.max(1, Math.min(4, Math.max(...r.ev.map((e) => e.nivel)))),
+          detector: this.id, eventos: r.ev, tactica: "TA0002", tecnica: "", sev: Math.max(1, Math.min(4, V.rango(r.ev, (e) => e.nivel).max)),
           titulo: `${e0.fuente}: ${e0.detalle.slice(0, 80)}`, resumen: `${r.ev.length} alerta(s) de la fuente.`,
           entidades: [{ t: "ip", v: e0.srcip, rol: "origen" }, { t: "host", v: e0.host, rol: "rel" }],
         }));

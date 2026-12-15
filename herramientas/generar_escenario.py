@@ -1,4 +1,4 @@
-"""Genera el escenario de demostración de VIGÍA.
+"""Genera el escenario de demostración de SAURON.
 
 Todo es FICTICIO: usuarios por rol (no personas), IPs de documentación
 (RFC 5737: 192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24) y dominios
@@ -301,7 +301,7 @@ M3.sort(key=lambda x: x[0])
 
 # ------------------------------------------------------ Bitdefender (CEF)
 import hashlib as _h
-HASH_WINUPD = _h.sha256(b"vigia-demo-winupd.exe").hexdigest()
+HASH_WINUPD = _h.sha256(b"sauron-demo-winupd.exe").hexdigest()
 BD = []
 d = t("03:24:50")
 BD.append(f"<134>{d:%b} {d.day:>2} {d:%H:%M:%S} gz-demo CEF:0|Bitdefender|GravityZone|7.9|35|FILE_INFECTED|9|"
@@ -377,7 +377,7 @@ demo = {"archivos": [{"nombre": n, "contenido": c} for n, c in ARCHIVOS.items() 
         "ioc": IOC, "vt": VT}
 with open(os.path.join(RAIZ, "js", "escenario-demo.js"), "w", encoding="utf-8", newline="\n") as fh:
     fh.write("// Generado por herramientas/generar_escenario.py — datos ficticios\n")
-    fh.write("window.VIGIA_DEMO = " + json.dumps(demo, ensure_ascii=False) + ";\n")
+    fh.write("window.SAURON_DEMO = " + json.dumps(demo, ensure_ascii=False) + ";\n")
 
 for n, c in ARCHIVOS.items():
     print(f"{n:28} {c.count(chr(10)):6} líneas  {len(c.encode()) / 1024:8.1f} KB")

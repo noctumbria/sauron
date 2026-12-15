@@ -1,0 +1,17 @@
+{
+  "_ayuda": "Copia este archivo a %USERPROFILE%\\.sauron\\config.json y ajústalo. Los secretos se indican como {\"env\": VARIABLE}, {\"boveda\": entrada, \"campo\": \"clave\"}, {\"dotenv\": ruta, \"clave\": NOMBRE} o {\"archivo\": ruta}; nunca escritos aquí.",
+  "puerto": 8765,
+  "ventana_horas": 24,
+  "boveda": { "pass_py": "C:/ruta/a/la/boveda/pass.py", "cwd": "C:/ruta/a/la/boveda" },
+  "fuentes": {
+    "fortigate":   { "activo": false, "url": "https://IP_DEL_FORTIGATE:4443", "token": { "boveda": "nombre de la entrada del token API" }, "verificar_tls": false, "cada_s": 20 },
+    "dc":          { "activo": false, "servidores": ["IP_DC1", "IP_DC2"], "usuario": { "env": "SAURON_AD_USER" }, "clave": { "env": "SAURON_AD_PASS" }, "cada_s": 30, "historia_min": 60 },
+    "ad":          { "activo": false, "servidor": "IP_DC1", "usuario": { "env": "SAURON_AD_USER" }, "clave": { "env": "SAURON_AD_PASS" }, "cada_min": 10, "grupos_extra": [] },
+    "linux":       { "activo": false, "usuario": "usuario_ssh", "llave": "~/.ssh/id_ed25519", "cada_s": 30,
+                     "servidores": [ { "host": "IP_SERVIDOR", "puerto": 22, "nombre": "servidor1" } ] },
+    "bitdefender": { "activo": false, "url": { "env": "GZ_ACCESS_URL" }, "clave": { "env": "GZ_API_KEY" }, "cada_s": 120 },
+    "entra":       { "activo": false, "env": "C:/ruta/al/archivo.env", "prefijo": "GRAPH_REPORTES", "cada_min": 10 },
+    "syslog":      { "activo": false, "puerto": 5514 },
+    "virustotal":  { "activo": false, "clave": { "archivo": "~/.sauron/virustotal.key" }, "por_minuto": 4, "por_dia": 500 }
+  }
+}

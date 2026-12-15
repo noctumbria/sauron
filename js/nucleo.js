@@ -1,7 +1,7 @@
-/* VIGÍA — núcleo: utilidades compartidas (navegador y Node). Sin red. */
+/* SAURON — núcleo: utilidades compartidas (navegador y Node). Sin red. */
 (function (g) {
   "use strict";
-  const V = (g.VIGIA = g.VIGIA || {});
+  const V = (g.SAURON = g.SAURON || {});
 
   // ------------------------------------------------------------ fechas
   const MESES = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11,
@@ -228,8 +228,15 @@
     return sha256Puro(bytes);
   }
 
+  /** Mínimo y máximo sin expandir el arreglo (Math.min(...a) revienta la pila con >100 mil elementos). */
+  function rango(arr, fn) {
+    let min = Infinity, max = -Infinity;
+    for (const x of arr) { const v = fn ? fn(x) : x; if (v < min) min = v; if (v > max) max = v; }
+    return { min, max };
+  }
+
   Object.assign(V, {
-    parseTs, fmtFecha, fmtHora, fmtDur, fmtBytes, ipNum, esIPv4, parseCidr, enRedes,
+    rango, parseTs, fmtFecha, fmtHora, fmtDur, fmtBytes, ipNum, esIPv4, parseCidr, enRedes,
     normUsuario, normHost, parseCSV, csvObjetos, campo, parseKV, esc, sha256, sha256Puro, pad,
   });
 })(typeof window !== "undefined" ? window : globalThis);

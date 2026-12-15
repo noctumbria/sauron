@@ -1,0 +1,105 @@
+/* SAURON — conexión en tiempo real con el servicio colector (herramientas/sauron_servicio.py).
+ * Trae los registros nuevos cada pocos segundos, los pasa por los mismos lectores que los archivos
+ * y avisa a la aplicación. También trae el inventario (AD, Entra ID, Bitdefender) con su postura.
+ */
+(function (g) {
+  "use strict";
+  const V = g.SAURON;
+  const NOMBRES = { fortigate: "FortiGate", dc: "Controladores de dominio", ad: "Active Directory", linux: "Servidores Linux",
+    bitdefender: "Bitdefender", entra: "Entra ID", syslog: "Syslog" };
+  const vivo = (V.vivo = {
+    url: "", conectado: false, estado: null, seq: 0, inventario: null, error: "", activo: false,
+    ultimoSondeo: 0, ultimosRegistros: 0, NOMBRES,
+    onEventos: () => {}, onEstado: () => {}, onInventario: () => {},
+  });
+
+  function urlBase(cfg) {
+    const local = /^https?:$/.test(location.protocol) && /^(127\.0\.0\.1|localhost)$/.test(location.hostname) && location.port;
+    return local ? location.origin : (cfg && cfg.servicio) || "http://127.0.0.1:8765";
+  }
+  async function pedir(ruta, ms) {
+    const ctl = new AbortController();
+    const tm = setTimeout(() => ctl.abort(), ms);
+    try {
+      const r = await fetch(vivo.url + ruta, { signal: ctl.signal, cache: "no-store" });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return await r.json();
+    } finally { clearTimeout(tm); }
+  }
+
+  /** Intenta conectar. Devuelve true si el servicio responde. */
+  async function conectar(cfg) {
+    vivo.url = urlBase(cfg);
+    try {
+      const j = await pedir("/api/estado", 3000);
+      if (!j || !j.ok || !Array.isArray(j.fuentes)) throw new Error("respuesta inesperada");
+      vivo.estado = j; vivo.conectado = true; vivo.error = "";
+    } catch (e) {
+      vivo.conectado = false;
+      vivo.error = "No se encontró el servicio SAURON en este equipo.";
+    }
+    vivo.onEstado();
+    return vivo.conectado;
+  }
+
+  /** Convierte un lote de registros del servicio en eventos normalizados, agrupados por fuente. */
+  function procesar(registros) {
+    const grupos = new Map();
+    for (const r of registros) {
+      const k = r.f + "|" + r.fmt;
+      if (!grupos.has(k)) grupos.set(k, { f: r.f, fmt: r.fmt, datos: [], seqs: [] });
+      const g0 = grupos.get(k);
+      g0.datos.push(r.d); g0.seqs.push(r.s);
+    }
+    const out = [];
+    for (const g0 of grupos.values()) {
+      const lector = V.LECTOR_POR_ID[g0.fmt];
+      if (!lector) continue;
+      const nombre = `En vivo · ${NOMBRES[g0.f] || g0.f}`;
+      const texto = g0.fmt === "windows" || g0.fmt === "inventario" ? JSON.stringify(g0.datos) : g0.datos.join("\n");
+      let evs = [];
+      try { evs = lector.leer(texto, nombre, { anio: new Date().getFullYear() }); } catch (e) { console.error("lector", g0.fmt, e); }
+      for (const e of evs) { const s = g0.seqs[e.linea - 1]; if (s) e.linea = s; }
+      out.push({ fid: g0.f, fmt: g0.fmt, nombre, evs });
+    }
+    return out;
+  }
+
+  let tmSondeo = null, tmInv = null, ocupado = false;
+  async function sondear() {
+    if (!vivo.activo || ocupado) return;
+    ocupado = true;
+    try {
+      let vueltas = 0, j;
+      do { // si hay mucho acumulado (al conectar), se trae en tandas
+        j = await pedir(`/api/vivo?desde=${vivo.seq}&max=20000`, 30000);
+        vivo.seq = j.seq;
+        if (j.registros.length) { vivo.ultimosRegistros = j.registros.length; vivo.onEventos(procesar(j.registros)); }
+        vueltas++;
+      } while (j.registros.length >= 20000 && vueltas < 30);
+      vivo.ultimoSondeo = Date.now();
+      if (!vivo.conectado) { vivo.conectado = true; vivo.error = ""; }
+    } catch (e) {
+      vivo.conectado = false;
+      vivo.error = "Se perdió la conexión con el servicio SAURON.";
+    } finally { ocupado = false; }
+  }
+  async function estadoEInventario() {
+    if (!vivo.activo) return;
+    try { vivo.estado = await pedir("/api/estado", 5000); vivo.conectado = true; } catch (e) { vivo.conectado = false; }
+    vivo.onEstado();
+    try { vivo.inventario = await pedir("/api/inventario", 15000); vivo.onInventario(); } catch (e) { /* sin inventario aún */ }
+  }
+  function iniciar() {
+    vivo.activo = true;
+    clearInterval(tmSondeo); clearInterval(tmInv);
+    sondear(); estadoEInventario();
+    tmSondeo = setInterval(sondear, 4000);
+    tmInv = setInterval(estadoEInventario, 20000);
+  }
+  function detener() { vivo.activo = false; clearInterval(tmSondeo); clearInterval(tmInv); }
+  /** Vuelve a pedir todo el búfer del servicio (al volver de la demo). */
+  function reiniciar() { vivo.seq = 0; iniciar(); }
+
+  Object.assign(vivo, { conectar, iniciar, detener, reiniciar, procesar });
+})(typeof window !== "undefined" ? window : globalThis);

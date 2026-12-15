@@ -1,4 +1,4 @@
-/* VIGÍA — lectores de formatos. Cada lector convierte texto en eventos normalizados.
+/* SAURON — lectores de formatos. Cada lector convierte texto en eventos normalizados.
  *
  * Evento normalizado:
  *  { id, ts, fuente, archivo, linea, tipo, accion, host, srcHost, usuario, actor,
@@ -6,7 +6,7 @@
  */
 (function (g) {
   "use strict";
-  const V = g.VIGIA;
+  const V = g.SAURON;
   const { parseTs, parseKV, csvObjetos, campo, normUsuario, normHost, esIPv4 } = V;
 
   const limpiaIP = (ip) => {
@@ -57,6 +57,9 @@
           e.tipo = "trafico";
           e.accion = /deny|block|drop|reset/.test(act) ? "bloqueo" : "permitido";
           e.bytesOut = Number(k.sentbyte) || 0;
+          e.extra.sesion = k.sessionid || "";
+          e.extra.delta = k.sentdelta !== undefined ? Number(k.sentdelta) || 0 : null; // bytes desde el registro anterior de la misma sesión
+          e.extra.app = k.app || ""; e.extra.appcat = k.appcat || "";
           e.pais = k.srccountry && k.srccountry !== "Reserved" ? k.srccountry : k.dstcountry || "";
           e.detalle = `${k.service || "tcp/" + k.dstport} ${act}`;
         } else if (tipo === "event" && sub === "vpn") {
@@ -103,6 +106,7 @@
     const id = Number(campo(o, "Id", "EventId", "EventID", "Event ID", "Id. del evento"));
     const ts = parseTs(campo(o, "TimeCreated", "Date and Time", "Fecha y hora", "TimeGenerated", "Date"));
     const tipoAcc = (WIN_TIPOS[id] || ["windows", "info"]).slice();
+    if (id === 4776) { const st = String(campo(o, "Status")).toLowerCase(); if (st && st !== "0x0") { tipoAcc[0] = "auth"; tipoAcc[1] = "falla"; } }
     let usuario = campo(o, "TargetUserName", "TargetUser", "AccountName");
     const miembro = campo(o, "MemberName");
     let grupo = campo(o, "GroupName", "TargetGroup");
@@ -117,6 +121,7 @@
       usuario: normUsuario(usuario), actor: normUsuario(campo(o, "SubjectUserName")),
       srcip: limpiaIP(campo(o, "IpAddress", "SourceAddress", "ClientAddress")),
       srcHost: normHost(campo(o, "WorkstationName", "Workstation")),
+      codigoEstado: campo(o, "Status"),
       detalle: campo(o, "Message", "Mensaje").split(/\r?\n/)[0].slice(0, 200),
       raw: o.__raw || JSON.stringify(o),
       extra: { logonType: campo(o, "LogonType"), grupo, servicio: campo(o, "ServiceName"), tarea: campo(o, "TaskName"),
@@ -369,7 +374,24 @@
     return lineas(t).map((l) => l.trim().toLowerCase()).filter((l) => l && !l.startsWith("#"));
   }
 
+  // =============================================================== Cambios de inventario (servicio SAURON)
+  const TIPO_CAMBIO = { "cuenta-creada": "cuenta-creada", "cuenta-habilitada": "cuenta-habilitada", "clave-no-vence": "clave-no-vence",
+    "grupo-alta": "grupo-alta", "grupo-baja": "grupo-baja", "equipo-creado": "equipo-creado", "rol-admin": "rol-admin" };
+  const inventario = {
+    id: "inventario", nombre: "Cambios de inventario (AD / Entra ID)", fuente: "Inventario",
+    detecta: () => 0,
+    leer(texto, archivo) {
+      let arr; try { arr = JSON.parse(texto); } catch (e) { return []; }
+      return (Array.isArray(arr) ? arr : [arr]).map((o, i) => ev({
+        ts: parseTs(o.TimeCreated), fuente: `${o.Origen || "AD"} (inventario)`, archivo, linea: i + 1, raw: JSON.stringify(o),
+        tipo: TIPO_CAMBIO[o.Cambio] || "inventario", usuario: normUsuario(o.Cuenta), host: normHost(o.Host), detalle: o.Detalle || o.Cambio,
+        extra: { grupo: o.Grupo || "", privilegiado: !!o.Privilegiado, operacion: o.Detalle || "", origenInv: o.Origen || "AD" },
+      })).filter((e) => isFinite(e.ts));
+    },
+  };
+
   const LECTORES = [fortigate, windows, linux, entra, m365, cef, generico];
+  const LECTOR_POR_ID = { fortigate, windows, linux, entra, m365, cef, json: generico, inventario };
 
   /** Devuelve {lector, confianza} o null. */
   function detectarFormato(texto) {
@@ -400,5 +422,5 @@
     return { ipHost: mapa };
   }
 
-  Object.assign(V, { LECTORES, detectarFormato, enriquecer, esIOC, leerIOC, limpiaIP });
+  Object.assign(V, { LECTORES, LECTOR_POR_ID, detectarFormato, enriquecer, esIOC, leerIOC, limpiaIP });
 })(typeof window !== "undefined" ? window : globalThis);

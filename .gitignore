@@ -2,6 +2,10 @@ __pycache__/
 *.pyc
 .DS_Store
 Thumbs.db
-# exportaciones reales: nunca subir registros de una red
+# nunca subir registros ni configuración real de una red
 eventos_*.csv
 privado/
+config.json
+*.log
+estado/
+.sauron/

@@ -1,16 +1,46 @@
-/* VIGÍA — aplicación: carga de evidencia, análisis, pestañas, reproducción, triage e informes. */
+/* SAURON — aplicación: carga de evidencia, análisis, pestañas, reproducción, triage e informes. */
 (function () {
   "use strict";
-  const V = window.VIGIA;
-  const { esc, fmtFecha, fmtHora, fmtDur, fmtBytes } = V;
+  const V = window.SAURON;
+  const { fmtFecha, fmtHora, fmtDur, fmtBytes } = V;
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 
-  const LS_CFG = "vigia.cfg.v1", LS_TRI = "vigia.triage.v1";
+  // ------------------------------------------------------------------ privacidad: ocultar datos personales al proyectar
+  const priv = { activo: false, re: null };
+  const GENERICAS = /^(administrador|administrator|admin|root|krbtgt|invitado|guest|system|sistema|svc[_.-].*|sql.*|backup.*|scan.*|www-data|nobody|operador|debian|.*\$)$/i;
+  function construirMascara() {
+    const nombres = new Set();
+    const add = (u) => { u = String(u || "").toLowerCase().trim(); if (u.length >= 4 && /[a-z]/.test(u) && !GENERICAS.test(u) && !/^\d/.test(u)) nombres.add(u); };
+    for (const e of est.eventos) { add(e.usuario); add(e.actor); }
+    const inv = V.vivo.inventario || {};
+    ((inv.ad || {}).grupos || []).forEach((g) => (g.miembros || []).forEach(add));
+    ((inv.ad || {}).hallazgos || []).filter((h) => h.tipo !== "equipos").forEach((h) => (h.objetos || []).forEach((o) => add(String(o).split(" ")[0])));
+    const equipos = new Set(((inv.ad || {}).hallazgos || []).filter((h) => h.tipo === "equipos").flatMap((h) => (h.objetos || []).map((o) => String(o).split(" ")[0].toLowerCase())));
+    for (const e of est.eventos) { if (e.host) equipos.add(e.host); if (e.srcHost) equipos.add(e.srcHost); }
+    for (const q of equipos) nombres.delete(q);
+    ((inv.entra || {}).roles || []).forEach((r) => (r.miembros || []).forEach((m) => add(String(m).split("@")[0])));
+    ((inv.entra || {}).hallazgos || []).forEach((h) => (h.objetos || []).forEach((o) => add(String(o).split("@")[0].split("#")[0])));
+    const lista = [...nombres].sort((a, b) => b.length - a.length).map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    const dom = String(((inv.ad || {}).resumen || {}).dominio || "").split(".")[0].toLowerCase();
+    const finales = lista.filter((x) => x !== dom);
+    // Solo palabras completas: oculta «jperez» y «jperez-nb», pero no «empresa» dentro de «dc01empresa»
+    priv.re = finales.length ? new RegExp(`(?<![\\w])(${finales.join("|")})(?![\\w])`, "gi") : null;
+  }
+  const tapar = (m) => (m.length <= 3 ? "•••" : m[0] + "•".repeat(Math.min(6, m.length - 2)) + m[m.length - 1]);
+  V.enmascarar = (s) => {
+    if (!priv.activo || s == null) return s;
+    let t = String(s).replace(/[\w.+-]+@((?:[\w-]+\.)+[\w-]+)/g, (m, dom) => tapar(m.split("@")[0]) + "@" + dom);
+    if (priv.re) t = t.replace(priv.re, tapar);
+    return t;
+  };
+  const esc = (s) => V.esc(V.enmascarar(s == null ? "" : s));
+
+  const LS_CFG = "sauron.cfg.v1", LS_TRI = "sauron.triage.v1";
   const leerLS = (k) => { try { return JSON.parse(localStorage.getItem(k) || "null"); } catch (e) { return null; } };
   const guardarLS = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* almacenamiento lleno o bloqueado */ } };
 
-  const est = { archivos: [], eventos: [], detecciones: [], incidentes: [], porDetector: {}, cfg: V.prepararCfg({}), ipHost: {}, sel: null, tab: "evidencias", filtroFuentes: new Set() };
+  const est = { archivos: [], eventos: [], detecciones: [], incidentes: [], porDetector: {}, cfg: V.prepararCfg({}), ipHost: {}, sel: null, tab: "evidencias", filtroFuentes: new Set(), modo: "archivos" };
   let cfgUsuario = leerLS(LS_CFG) || {};
   const triage = leerLS(LS_TRI) || {};
   const ESTADOS = ["Nuevo", "En análisis", "Escalado", "Contenido", "Cerrado", "Falso positivo"];
@@ -58,7 +88,7 @@
         catch (e) { reg.error = "Error al leer: " + e.message; console.error(e); }
         if (!reg.evs.length && !reg.error) reg.error = "Se reconoció el formato, pero no hay eventos útiles";
         const ts = reg.evs.map((e) => e.ts).filter(isFinite);
-        reg.desde = Math.min(...ts); reg.hasta = Math.max(...ts);
+        const rg = V.rango(ts); reg.desde = rg.min; reg.hasta = rg.max;
       }
     }
     est.archivos.push(reg);
@@ -79,35 +109,43 @@
     analizar();
   }
   async function cargarDemo() {
-    if (!window.VIGIA_DEMO) { toast("No está el escenario de demostración en esta copia"); return; }
+    if (!window.SAURON_DEMO) { toast("No está el escenario de demostración en esta copia"); return; }
+    if (est.modo === "vivo") { V.vivo.detener(); est.modoPrevio = "vivo"; }
+    est.modo = "demo";
     limpiar(false);
     const enc = new TextEncoder();
-    for (const a of window.VIGIA_DEMO.archivos) await agregar(a.nombre, enc.encode(a.contenido));
-    await agregar("ioc-demo.txt", enc.encode(window.VIGIA_DEMO.ioc));
+    for (const a of window.SAURON_DEMO.archivos) await agregar(a.nombre, enc.encode(a.contenido));
+    await agregar("ioc-demo.txt", enc.encode(window.SAURON_DEMO.ioc));
     est.esDemo = true;
     analizar();
     toast("Escenario ficticio cargado: usuarios, IPs y dominios son de demostración");
   }
   function limpiar(rerender = true) {
-    est.archivos = []; est.eventos = []; est.detecciones = []; est.incidentes = []; est.sel = null; est.porDetector = {}; est.esDemo = false;
+    est.archivos = est.modo === "vivo" && rerender ? est.archivos.filter((x) => x.vivo) : []; est.eventos = []; est.detecciones = []; est.incidentes = []; est.sel = null; est.porDetector = {}; est.esDemo = false;
     V.vt.cola = []; V.vt.demo = null;
-    if (rerender) { renderTodo(); irTab("evidencias"); }
+    if (est.modo === "vivo" && rerender) { analizar(); irTab(est.tab); return; }
+    if (rerender) { if (est.modo === "demo") est.modo = "archivos"; renderTodo(); irTab(est.modo === "vivo" ? "vivo" : "evidencias"); }
   }
 
   // ================================================================== análisis
-  function analizar() {
+  function analizar(opc) {
     est.eventos = est.archivos.flatMap((a) => a.evs).sort((a, b) => a.ts - b.ts);
     const enr = V.enriquecer(est.eventos);
     est.ipHost = enr.ipHost;
     const ioc = [cfgUsuario.ioc || "", ...est.archivos.filter((a) => a.lector === "ioc").map((a) => a.ioc.join("\n"))].join("\n");
+    const pistas = (est.modo === "vivo" && V.vivo.estado && V.vivo.estado.consola) || {};
+    const juntar = (a, b) => [a || "", ...(b || [])].join("\n");
     const r = V.detectar(est.eventos, Object.assign({}, cfgUsuario, {
+      noEnlazar: juntar(cfgUsuario.noEnlazar, pistas.noEnlazar), dnsInternos: juntar(cfgUsuario.dnsInternos, pistas.dnsInternos),
+      destinosConfiables: juntar(cfgUsuario.destinosConfiables, pistas.destinosConfiables),
       ioc, vtResultados: V.vt.resultados, vtVigilancia: V.vt.vigilancia,
       vtArchivos: est.archivos.filter((a) => a.lector === "archivo").map((a) => ({ nombre: a.nombre, sha256: a.sha256, ts: a.cargado })),
     }));
     est.detecciones = r.detecciones; est.porDetector = r.porDetector; est.cfg = r.cfg;
     est.incidentes = V.correlacionar(r.detecciones, { cfg: r.cfg, ipHost: est.ipHost });
     if (!est.incidentes.find((i) => est.sel && i.id === est.sel)) est.sel = est.incidentes[0] ? est.incidentes[0].id : null;
-    renderTodo();
+    if (priv.activo) construirMascara();
+    renderTodo(opc);
     V.vt.planificar(est, est.cfg);
   }
   // Re-análisis continuo cuando llegan resultados de VirusTotal (sin cortar una reproducción en curso)
@@ -131,9 +169,14 @@
     if (t === "flujo") renderFlujo();
     if (t === "incidentes") renderIncidentes();
     if (t === "vt") renderVT();
+    if (t === "vivo") renderVivo();
+    if (t === "postura") renderPostura();
+    if (t === "eventos") renderEventos();
+    $("#novedades").classList.add("oculto");
     window.scrollTo(0, 0);
   }
-  function renderTodo() {
+  function renderTodo(opc) {
+    const enVivo = opc && opc.vivo;
     $("#nArch").textContent = est.archivos.length;
     $("#nEv").textContent = est.eventos.length.toLocaleString("es-CL");
     const altos = est.incidentes.filter((i) => i.banda.sev >= 3).length;
@@ -141,10 +184,17 @@
     nInc.textContent = est.incidentes.length;
     nInc.classList.toggle("alerta", altos > 0);
     renderEvidencias();
-    renderEventos();
-    if (est.tab === "flujo") renderFlujo();
-    if (est.tab === "incidentes") renderIncidentes();
-    if (est.tab === "vt") renderVT();
+    const leyendo = (est.tab === "incidentes" && $("#detalle .det-cab")) || (est.tab === "eventos" && ($("#fTexto") || {}).value) || est.tab === "vt";
+    if (enVivo && leyendo) { $("#novedades").classList.remove("oculto"); }
+    else {
+      if (est.tab === "eventos" || !enVivo) renderEventos();
+      if (est.tab === "flujo") renderFlujo();
+      if (est.tab === "incidentes") renderIncidentes();
+      if (est.tab === "vt") renderVT();
+    }
+    if (est.tab === "vivo") renderVivo();
+    if (est.tab === "postura") renderPostura();
+    pintarVivo();
     pintarEstadoVT();
     if (tourI >= 0) reaplicarFoco();
   }
@@ -153,9 +203,9 @@
   const FORMATOS = ["FortiGate", "Windows (DC y servidores)", "Linux auth.log", "Entra ID", "M365 auditoría", "Bitdefender CEF", "JSON", "Listas de IOC"];
   function zonaCarga(grande) {
     return `<div class="zona" id="zona" style="${grande ? "" : "padding:20px"}">
-      ${grande ? `<svg width="54" height="54" viewBox="0 0 32 32"><path d="M2 16 C8 6, 24 6, 30 16 C24 26, 8 26, 2 16 Z" fill="none" stroke="#39d5cf" stroke-width="1.6"/><circle cx="16" cy="16" r="5.5" fill="#39d5cf"/><circle cx="16" cy="16" r="2.2" fill="#0a0f1c"/></svg>
+      ${grande ? `<svg width="64" height="64" viewBox="0 0 32 32"><path d="M1.5 16 C7.5 6.5, 24.5 6.5, 30.5 16 C24.5 25.5, 7.5 25.5, 1.5 16 Z" fill="none" stroke="#f2777f" stroke-width="1.6"/><circle cx="16" cy="16" r="6.2" fill="#d6303f"/><ellipse cx="16" cy="16" rx="1.3" ry="5.4" fill="#0d0809"/></svg>
       <h2>Arrastra aquí los registros</h2>
-      <p>VIGÍA reconoce el formato, calcula el SHA-256 de cada archivo, normaliza los eventos, los pasa por 10 agentes de detección y los correlaciona en incidentes con su historia de ataque.</p>
+      <p>SAURON reconoce el formato, calcula el SHA-256 de cada archivo, normaliza los eventos, los pasa por 10 agentes de detección y los correlaciona en incidentes con su historia de ataque.</p>
       <p><b>Todo ocurre en este equipo.</b> La página no tiene permiso para conectarse a internet y nunca escribe sobre los archivos originales.</p>
       <div class="formatos">${FORMATOS.map((f) => `<span class="chip">${f}</span>`).join("")}</div>
       <button class="btn pri" data-accion="cargar">＋ Elegir archivos</button> &nbsp; <button class="btn" data-accion="demo">▶ Ver el escenario de demostración</button>`
@@ -166,7 +216,7 @@
     return `<div class="panel" style="margin-top:16px"><h3>¿Cómo saco cada registro?</h3>
       <table class="t"><tbody>
       <tr><td><b>FortiGate</b></td><td>Log &amp; Report → Forward Traffic, System Events, VPN Events, Security Events → <i>Download raw log</i>. También sirve el archivo del servidor syslog.</td></tr>
-      <tr><td><b>Windows</b></td><td>En el controlador de dominio o servidor, como administrador: <span class="mono">herramientas\\exportar_eventos_windows.ps1 -Horas 48</span>. Deja un CSV con los campos que VIGÍA necesita (4624, 4625, 4720, 4728/4732/4756, 4740, 7045, 4698, 1102, 4719).</td></tr>
+      <tr><td><b>Windows</b></td><td>En el controlador de dominio o servidor, como administrador: <span class="mono">herramientas\\exportar_eventos_windows.ps1 -Horas 48</span>. Deja un CSV con los campos que SAURON necesita (4624, 4625, 4720, 4728/4732/4756, 4740, 7045, 4698, 1102, 4719).</td></tr>
       <tr><td><b>Linux</b></td><td><span class="mono">/var/log/auth.log</span> (Debian) o <span class="mono">/var/log/secure</span>. Copia el archivo; no hace falta tocar el servidor.</td></tr>
       <tr><td><b>Entra ID</b></td><td>Centro de administración de Entra → Supervisión → Registros de inicio de sesión → Descargar → CSV (o JSON).</td></tr>
       <tr><td><b>M365</b></td><td>Purview → Auditoría → buscar → Exportar, o <span class="mono">Search-UnifiedAuditLog … | Export-Csv</span>.</td></tr>
@@ -178,7 +228,7 @@
     const s = $("#t-evidencias");
     if (!est.archivos.length) { s.innerHTML = zonaCarga(true) + comoExportar(); enlazarZona(); return; }
     const ts = est.eventos.map((e) => e.ts).filter(isFinite);
-    const desde = Math.min(...ts), hasta = Math.max(...ts);
+    const { min: desde, max: hasta } = V.rango(ts);
     const altos = est.incidentes.filter((i) => i.banda.sev >= 3).length;
     s.innerHTML = `
       <div class="kpis">
@@ -190,9 +240,10 @@
       </div>
       <div class="panel">
         <h3>Cadena de custodia <span class="esp" style="flex:1"></span>
-          <button class="btn peq" data-accion="manifiesto">⬇ Manifiesto SHA-256</button></h3>
+          <button class="btn peq" data-accion="manifiesto">⬇ Manifiesto SHA-256</button> <button class="btn peq" data-accion="limpiar" title="Quita los archivos cargados">Quitar archivos</button></h3>
         <div style="overflow:auto"><table class="t"><thead><tr><th>Archivo</th><th>Formato detectado</th><th>Eventos</th><th>Desde</th><th>Hasta</th><th>Tamaño</th><th>SHA-256 (clic para copiar)</th><th>VirusTotal</th></tr></thead><tbody>
-        ${est.archivos.map((a) => `<tr><td><b>${esc(a.nombre)}</b>${a.error ? `<div class="err">${esc(a.error)}</div>` : ""}</td>
+        ${est.archivos.map((a) => a.vivo ? `<tr><td><b><span class="punto-vivo"></span>${esc(a.nombre)}</b></td><td><span class="chip s4">Flujo en vivo</span></td><td>${a.evs.length.toLocaleString("es-CL")}</td>
+          <td class="mono">${isFinite(a.desde) ? fmtFecha(a.desde) : "—"}</td><td class="mono">${isFinite(a.hasta) ? fmtFecha(a.hasta) : "—"}</td><td>—</td><td class="dim">sin archivo: llega del servicio</td><td class="dim">—</td></tr>` : `<tr><td><b>${esc(a.nombre)}</b>${a.error ? `<div class="err">${esc(a.error)}</div>` : ""}</td>
           <td>${a.formato ? `<span class="chip">${esc(a.formato)}</span>` : "—"}</td>
           <td>${a.lector === "ioc" ? `${a.ioc.length} indicadores` : a.lector === "archivo" ? "—" : a.evs.length.toLocaleString("es-CL")}</td>
           <td class="mono">${isFinite(a.desde) ? fmtFecha(a.desde) : "—"}</td><td class="mono">${isFinite(a.hasta) ? fmtFecha(a.hasta) : "—"}</td>
@@ -208,15 +259,16 @@
     $$("[data-accion=cargar]").forEach((b) => (b.onclick = () => $("#archivo").click()));
     $$("[data-accion=demo]").forEach((b) => (b.onclick = cargarDemo));
     $$("[data-accion=manifiesto]").forEach((b) => (b.onclick = exportarManifiesto));
+    $$("[data-accion=limpiar]").forEach((b) => (b.onclick = () => limpiar(true)));
   }
   function exportarManifiesto() {
     const lineas = [
-      `# Manifiesto de evidencia — VIGÍA`, `# Generado: ${fmtFecha(Date.now())}`, `# Algoritmo: SHA-256 sobre los bytes originales`,
+      `# Manifiesto de evidencia — SAURON`, `# Generado: ${fmtFecha(Date.now())}`, `# Algoritmo: SHA-256 sobre los bytes originales`,
       `# Verificar en Windows: Get-FileHash -Algorithm SHA256 <archivo>`, `# Verificar en Linux:   sha256sum -c <este archivo sin las líneas #>`, "",
-      ...est.archivos.map((a) => `${a.sha256}  ${a.nombre}`), "",
-      ...est.archivos.map((a) => `# ${a.nombre}: ${fmtBytes(a.tam)}, ${a.formato || "sin formato"}, ${a.lector === "ioc" ? a.ioc.length + " IOC" : a.evs.length + " eventos"}${isFinite(a.desde) ? `, ${fmtFecha(a.desde)} a ${fmtFecha(a.hasta)}` : ""}`),
+      ...est.archivos.filter((a) => !a.vivo).map((a) => `${a.sha256}  ${a.nombre}`), "",
+      ...est.archivos.filter((a) => !a.vivo).map((a) => `# ${a.nombre}: ${fmtBytes(a.tam)}, ${a.formato || "sin formato"}, ${a.lector === "ioc" ? a.ioc.length + " IOC" : a.evs.length + " eventos"}${isFinite(a.desde) ? `, ${fmtFecha(a.desde)} a ${fmtFecha(a.hasta)}` : ""}`),
     ];
-    descargar(`MANIFIESTO_VIGIA_${sello()}.txt`, lineas.join("\n") + "\n");
+    descargar(`MANIFIESTO_SAURON_${sello()}.txt`, lineas.join("\n") + "\n");
   }
 
   // ================================================================== flujo / mapa de agentes
@@ -265,7 +317,7 @@
       <div class="inc-card ${i.id === est.sel ? "on" : ""}" data-id="${esc(i.id)}">
         <div>${V.anillo(i.score, i.banda.sev, 50)}</div>
         <div><div class="t">${esc(i.titulo)}</div>
-          <div class="m"><span class="chip s${i.banda.sev}">${i.banda.nombre}</span>${i.p0 ? `<span class="chip p0">P0</span> ${esc(i.p0.v)}` : ""}</div>
+          <div class="m"><span class="chip s${i.banda.sev}">${i.banda.nombre}</span>${i.p0 ? `<span class="chip p0">P0</span> ${esc(i.p0.v)}` : i.principal ? `<span class="dim">${esc(i.principal.v)}</span>` : ""}</div>
           <div class="m">${fmtFecha(i.ts).slice(0, 16)} · ${i.detecciones.length} det. · ${esc(tri(i.id).estado)}</div></div>
       </div>`).join("");
     $$("#lista .inc-card").forEach((c) => c.addEventListener("click", () => { est.sel = c.dataset.id; renderIncidentes(); }));
@@ -288,7 +340,7 @@
           <h2>${esc(inc.titulo)}</h2>
           <div class="meta">
             <span class="chip s${inc.banda.sev}">${inc.banda.nombre}</span>
-            ${inc.p0 ? `<span class="chip p0">P0</span><span title="${esc(inc.p0motivo)}">${esc(V.ETQ_TIPO[inc.p0.t])} <b style="color:var(--text)">${esc(inc.p0.v)}</b></span>` : ""}
+            ${inc.p0 ? `<span class="chip p0">P0</span><span title="${esc(inc.p0motivo)}">${esc(V.ETQ_TIPO[inc.p0.t])} <b style="color:var(--text)">${esc(inc.p0.v)}</b></span>` : inc.principal ? `<span>Activo más afectado: <b style="color:var(--text)">${esc(inc.principal.v)}</b></span>` : ""}
             ${inc.origen ? `<span>· Origen <b class="mono" style="color:var(--ext)">${esc(inc.origen.v)}</b></span>` : ""}
             <span>· Fuentes: ${inc.fuentes.map((f) => `<span class="chip">${esc(f)}</span>`).join(" ")}</span>
           </div>
@@ -420,7 +472,7 @@
       p.innerHTML = `<div class="num">Vista completa</div><h4>${inc.detecciones.length} detecciones, ${inc.entidades.length} entidades</h4>
         <p>Presiona <b>▶ Reproducir</b> para ver cómo avanzó el ataque, paso a paso y en orden cronológico. Las flechas muestran quién actuó sobre quién; el nodo <b style="color:var(--s4)">P0</b> es el paciente cero.</p>
         ${inc.p0 ? `<p class="muted">${esc(inc.p0motivo)}</p>` : ""}
-        <p style="color:#b9c0ff;font-size:12.5px">${inc.tacticas.map((x) => V.TACTICAS[x].n).join(" → ") || "sin táctica asignada"}</p>`;
+        <p style="color:#f0c2c8;font-size:12.5px">${inc.tacticas.map((x) => V.TACTICAS[x].n).join(" → ") || "sin táctica asignada"}</p>`;
       return;
     }
     const d = inc.detecciones[rep.i];
@@ -454,7 +506,7 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{border-bottom:1px
 .k{display:inline-block;padding:1px 8px;border-radius:99px;font-size:12px;border:1px solid #cfd6e4;margin-right:4px}.s4{background:#ffe3e9;border-color:#ff9fb2}.s3{background:#ffeedd;border-color:#ffc08f}.s2{background:#fff6d9;border-color:#f2d27a}.s1{background:#e3eeff;border-color:#9cc0ff}
 .mono{font-family:Consolas,monospace;font-size:12px}.muted{color:#5b6780}.caja{border:1px solid #e3e8f2;border-radius:10px;padding:12px 14px;background:#f8fafd}
 .score{font-size:40px;font-weight:800}@media print{h2{break-after:avoid}tr{break-inside:avoid}}</style></head><body>
-<div class="muted mono">${esc(inc.id)} · Informe generado por VIGÍA el ${fmtFecha(Date.now())}</div>
+<div class="muted mono">${esc(inc.id)} · Informe generado por SAURON el ${fmtFecha(Date.now())}</div>
 <h1>${esc(inc.titulo)}</h1>
 <table><tr><td style="width:120px"><div class="score">${inc.score}</div><span class="k s${inc.banda.sev}">${inc.banda.nombre}</span></td>
 <td><b>Período:</b> ${fmtFecha(inc.ts)} → ${fmtFecha(inc.tsFin)} (${fmtDur(inc.tsFin - inc.ts)})<br>
@@ -475,7 +527,7 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
 <b>¿Pudo afectar datos personales?</b> ${esc(t.dpo || "Sin evaluar")}${t.dpo === "Sí" || t.dpo === "Por determinar" ? "<br><span class=muted>Evaluar con el DPO la notificación a la Agencia y a los titulares según la Ley 21.719 (verificar plazo y condiciones vigentes en BCN).</span>" : ""}</div>
 <p class="muted" style="margin-top:30px;font-size:12px">Las detecciones son automáticas y orientan la investigación; confirmar cada hallazgo contra la evidencia original antes de concluir.</p>
 </body></html>`;
-    descargar(`VIGIA_${inc.id}.html`, html, "text/html;charset=utf-8");
+    descargar(`SAURON_${inc.id}.html`, html, "text/html;charset=utf-8");
   }
 
   // ================================================================== eventos
@@ -536,13 +588,15 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
       <div><label>Indicadores de compromiso (IP, dominio o hash; uno por línea)</label><textarea id="aj-ioc" placeholder="198.51.100.23&#10;dominio-malo.example">${esc(c.ioc)}</textarea></div>
       <div><label>Entidades confiables: no generan detecciones (p. ej. el escáner de vulnerabilidades)</label><textarea id="aj-confiables" placeholder="10.10.0.250">${esc(c.confiables)}</textarea>
         <label style="margin-top:10px">No usar para enlazar incidentes (NAT, proxies, servidores DNS)</label><textarea id="aj-noEnlazar" style="min-height:60px">${esc(c.noEnlazar)}</textarea></div>
+      <div><label>Servidores DNS internos (reenvían consultas de toda la red)</label><textarea id="aj-dnsInternos" style="min-height:60px">${esc(c.dnsInternos)}</textarea></div>
+      <div><label>Destinos confiables (CIDR): no cuentan como salida de datos</label><textarea id="aj-destinosConfiables" style="min-height:60px" placeholder="198.41.192.0/20">${esc(c.destinosConfiables)}</textarea></div>
       <div class="full"><label>Reglas propias — una por línea: <span class="mono">severidad | título | condición</span>. Operadores: <span class="mono">=  !=  ~ (contiene)  &gt;  &lt;  en (redes)</span>; une condiciones con <span class="mono">y</span>. Campos: tipo, accion, usuario, srcip, dstip, dport, dominio, pais, detalle, fuente, codigo, host, bytesOut, extra.grupo…</label>
         <textarea id="aj-reglas" style="min-height:110px" placeholder="alta | Acceso con la cuenta administrador | tipo=auth y accion=ok y usuario=administrador&#10;media | RDP desde fuera de la oficina | dport=3389 y accion=permitido y srcip en 0.0.0.0/0&#10;critica | Cuenta de servicio en la VPN | tipo=auth y extra.canal~VPN y usuario~svc_">${esc(c.reglas)}</textarea></div>
       <div class="grupo">VirusTotal · análisis continuo</div>
       <div><label class="chk"><input type="checkbox" id="aj-vtActivo" ${c.vtActivo ? "checked" : ""}> Consultar VirusTotal a través del puente local</label>
         <label style="margin-top:10px">Dirección del puente (corre en este equipo)</label><input id="aj-vtPuente" value="${esc(c.vtPuente)}"></div>
       <div class="nums" style="grid-template-columns:repeat(3,1fr)">${VTNUMS.map(([k, l]) => `<div><label style="font-size:11.5px">${l}</label><input type="number" id="aj-${k}" value="${esc(c[k])}"></div>`).join("")}</div>
-      <div class="full muted" style="font-size:12.5px">La API key nunca se escribe aquí: vive en el puente (<span class="mono">herramientas/vigia_puente.py</span>). A VirusTotal solo salen IP, dominios y hashes, nunca los registros.</div>`;
+      <div class="full muted" style="font-size:12.5px">La API key nunca se escribe aquí: vive en el puente (<span class="mono">herramientas/sauron_servicio.py</span>). A VirusTotal solo salen IP, dominios y hashes, nunca los registros.</div>`;
     $("#errAjustes").textContent = "";
     $("#dlgAjustes").showModal();
   }
@@ -553,7 +607,7 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
     n.vtPuente = $("#aj-vtPuente").value.trim() || V.CFG_BASE.vtPuente;
     VTNUMS.forEach(([k]) => (n[k] = Number($("#aj-" + k).value) || V.CFG_BASE[k]));
     if (!/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(n.vtPuente)) { $("#errAjustes").textContent = "El puente debe estar en este equipo: http://127.0.0.1:puerto"; return; }
-    ["redes", "paisBase", "dominiosPropios", "ioc", "confiables", "noEnlazar", "reglas"].forEach((k) => (n[k] = $("#aj-" + k).value));
+    ["redes", "paisBase", "dominiosPropios", "ioc", "confiables", "noEnlazar", "dnsInternos", "destinosConfiables", "reglas"].forEach((k) => (n[k] = $("#aj-" + k).value));
     NUMS.forEach(([k]) => (n[k] = Number($("#aj-" + k).value) || V.CFG_BASE[k]));
     const { errores } = V.compilarReglas(n.reglas);
     if (errores.length) { $("#errAjustes").textContent = errores.join(" · "); return; }
@@ -594,7 +648,7 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
     n.classList.toggle("alerta", malos > 0);
     const red = cfg && cfg.vtActivo && vt.estado === "conectado";
     $("#sello").classList.toggle("red", !!red);
-    $("#selloTxt").textContent = red ? "Sin red · solo VirusTotal vía puente local" : "Sin conexión · evidencia intacta";
+    $("#selloTxt").textContent = est.modo === "vivo" ? "Solo lectura · datos en este equipo" : red ? "Sin red · solo VirusTotal vía puente local" : "Sin conexión · evidencia intacta";
   }
   let filtroVT = "todos";
   function renderVT() {
@@ -607,7 +661,7 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
       .sort((a, b) => orden[V.vt.veredicto(a).c] - orden[V.vt.veredicto(b).c] || (b.malicioso || 0) - (a.malicioso || 0));
     const estado = {
       apagado: `<div class="txt">El análisis con VirusTotal está apagado. Actívalo en <b>⚙ Ajustes</b> después de iniciar el puente local (instrucciones abajo).</div><button class="btn pri" id="vtAjustes">⚙ Activar</button>`,
-      simulado: `<div class="txt"><b>Modo demostración:</b> los resultados de este escenario son <b>simulados</b> y no se consultó internet. Con tus registros, VIGÍA consulta VirusTotal de verdad a través del puente local.</div>`,
+      simulado: `<div class="txt"><b>Modo demostración:</b> los resultados de este escenario son <b>simulados</b> y no se consultó internet. Con tus registros, SAURON consulta VirusTotal de verdad a través del puente local.</div>`,
       conectado: `<div class="txt">Puente conectado en <b>${esc(vt.info ? vt.info.equipo : "")}</b> · cuota ${vt.info ? `${vt.info.cuota.usadas_minuto}/${vt.info.cuota.por_minuto} este minuto, ${vt.info.cuota.usadas_dia}/${vt.info.cuota.por_dia} hoy` : ""}${vt.enCurso ? ` · consultando <span class="mono">${esc(vt.enCurso.v)}</span>` : ""}${vt.cola.length ? ` · ${vt.cola.length} en cola (~${eta} min)` : " · al día"}${vt.error ? `<br><span class="err">${esc(vt.error)}</span>` : ""}</div>`,
       "sin-puente": `<div class="txt"><span class="err">${esc(vt.error)}</span></div>`,
       error: `<div class="txt"><span class="err">${esc(vt.error)}</span></div>`,
@@ -625,7 +679,7 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
           ${vt.estado !== "apagado" ? `<button class="btn" id="vtPausa">${vt.pausado ? "▶ Reanudar" : "⏸ Pausar"}</button>
           <button class="btn" id="vtAhora" title="Vuelve a revisar la evidencia y encola lo que falte o esté vencido">↻ Revisar ahora</button>
           <button class="btn" id="vtBorrar" title="Olvida los resultados guardados en este navegador">Borrar caché</button>` : ""}</div>
-        <div class="muted" style="padding:0 16px 14px;font-size:12.5px">VIGÍA prioriza los indicadores de los incidentes más graves, recalcula los incidentes con cada resultado y vuelve a consultar lo que tenga más de ${cfg.vtTTLh} h. A VirusTotal solo salen IP, dominios y hashes; nunca los registros ni los archivos.</div>
+        <div class="muted" style="padding:0 16px 14px;font-size:12.5px">SAURON prioriza los indicadores de los incidentes más graves, recalcula los incidentes con cada resultado y vuelve a consultar lo que tenga más de ${cfg.vtTTLh} h. A VirusTotal solo salen IP, dominios y hashes; nunca los registros ni los archivos.</div>
       </div>
       <div class="panel" style="margin-top:16px"><h3>Resultados <span style="flex:1"></span>
         ${[["todos", "Todos"], ["mal", "Maliciosos"], ["sosp", "Sospechosos"], ["ok", "Limpios"], ["nada", "Sin registros"]].map(([k, n]) => `<span class="chip ${filtroVT === k ? "s1" : ""}" data-fvt="${k}" style="cursor:pointer;text-transform:none;letter-spacing:0">${n}</span>`).join("")}</h3>
@@ -651,15 +705,183 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
       </div>
       <div class="panel" style="margin-top:16px"><h3>Cómo conectarlo (una vez)</h3><div class="pasos-vt"><ol>
         <li>Crea una cuenta gratuita en virustotal.com y copia <b>tu propia</b> API key (perfil → API key).</li>
-        <li>Descarga <code>vigia_puente.py</code> de la carpeta <code>herramientas</code> del repositorio y ejecútalo: <code>python vigia_puente.py</code>. La primera vez pide la key y puede guardarla en <code>%USERPROFILE%\\.vigia</code>, fuera del repositorio.</li>
-        <li>Opcional: <code>python vigia_puente.py --vigilar "C:\\Users\\tu_usuario\\Downloads"</code> para revisar cada archivo nuevo.</li>
-        <li>En VIGÍA: <b>⚙ Ajustes → Consultar VirusTotal</b>. Deja la ventana del puente abierta mientras trabajas.</li>
+        <li>Descarga <code>sauron_servicio.py</code> de la carpeta <code>herramientas</code> del repositorio y ejecútalo: <code>python sauron_servicio.py</code>. La primera vez pide la key y puede guardarla en <code>%USERPROFILE%\\.sauron</code>, fuera del repositorio.</li>
+        <li>Opcional: <code>python sauron_servicio.py --vigilar "C:\\Users\\tu_usuario\\Downloads"</code> para revisar cada archivo nuevo.</li>
+        <li>En SAURON: <b>⚙ Ajustes → Consultar VirusTotal</b>. Deja la ventana del puente abierta mientras trabajas.</li>
         </ol><p class="muted" style="font-size:12.5px">La API gratuita permite 4 consultas por minuto y 500 al día, y su uso está limitado a fines no comerciales; el puente respeta esa cuota y guarda un caché para no repetir consultas.</p></div></div>`;
     const a = $("#vtAjustes"); if (a) a.onclick = abrirAjustes;
     const pz = $("#vtPausa"); if (pz) pz.onclick = () => { V.vt.pausar(!V.vt.pausado); if (!V.vt.pausado) V.vt.bucle(est.cfg); renderVT(); };
     const ah = $("#vtAhora"); if (ah) ah.onclick = () => { V.vt.pausado = false; V.vt.conectar(est.cfg).then(() => V.vt.planificar(est, est.cfg)); };
     const bo = $("#vtBorrar"); if (bo) bo.onclick = () => { V.vt.limpiarCache(); toast("Caché de VirusTotal borrada"); };
     $$("[data-fvt]", s).forEach((c) => (c.onclick = () => { filtroVT = c.dataset.fvt; renderVT(); }));
+  }
+
+  // ================================================================== tiempo real
+  const COLOR_FUENTE = { fortigate: "#e8743b", dc: "#f2777f", ad: "#c7a3d6", linux: "#8cc7a8", bitdefender: "#d9a441", entra: "#9db4cc", syslog: "#a8a0a8" };
+  const ventanaVivo = () => Number(cfgUsuario.ventanaVivoH) || 6;
+  const hace = (ms) => { const s = Math.round((Date.now() - ms) / 1000); return s < 60 ? `hace ${s} s` : s < 3600 ? `hace ${Math.round(s / 60)} min` : `hace ${Math.round(s / 3600)} h`; };
+  function alLlegarEventos(lotes) {
+    if (est.modo !== "vivo") return;
+    const limite = Date.now() - ventanaVivo() * 3600e3;
+    for (const l of lotes) {
+      let reg = est.archivos.find((a) => a.vivo && a.nombre === l.nombre);
+      if (!reg) { reg = { nombre: l.nombre, vivo: true, fid: l.fid, tam: 0, sha256: "", formato: "Flujo en vivo", lector: l.fmt, evs: [], desde: NaN, hasta: NaN, error: "", ioc: [], cargado: Date.now() }; est.archivos.push(reg); }
+      for (const e of l.evs) if (e.ts >= limite) reg.evs.push(e);
+    }
+    programarVivo();
+  }
+  let tmVivo = null, ultimoAnalisisVivo = 0;
+  function programarVivo() {
+    if (tmVivo) return;
+    tmVivo = setTimeout(analisisVivo, Math.max(1200, 15000 - (Date.now() - ultimoAnalisisVivo)));
+  }
+  function analisisVivo() {
+    tmVivo = null;
+    if (est.modo !== "vivo") return;
+    if (rep.timer) { tmVivo = setTimeout(analisisVivo, 4000); return; }
+    const limite = Date.now() - ventanaVivo() * 3600e3;
+    for (const a of est.archivos) if (a.vivo) {
+      if (a.evs.length && a.evs[0].ts < limite) a.evs = a.evs.filter((e) => e.ts >= limite);
+      const r = V.rango(a.evs, (e) => e.ts); a.desde = r.min; a.hasta = r.max;
+    }
+    ultimoAnalisisVivo = Date.now();
+    analizar({ vivo: true });
+  }
+  function enlazarVivo() {
+    V.vivo.onEventos = alLlegarEventos;
+    V.vivo.onEstado = () => { pintarVivo(); if (est.tab === "vivo") renderVivo(); };
+    V.vivo.onInventario = () => { if (priv.activo) construirMascara(); pintarVivo(); if (est.tab === "postura") renderPostura(); if (est.tab === "vivo") renderVivo(); };
+  }
+  function iniciarVivo(irA) {
+    est.modo = "vivo";
+    enlazarVivo();
+    V.vivo.iniciar();
+    if (irA !== false) irTab("vivo");
+  }
+  function volverVivo() {
+    if (tourI >= 0) tourSalir(true);
+    V.vt.cola = []; V.vt.demo = null;
+    est.archivos = []; est.eventos = []; est.detecciones = []; est.incidentes = []; est.sel = null; est.esDemo = false;
+    est.modo = "vivo";
+    enlazarVivo(); V.vivo.reiniciar();
+    renderTodo(); irTab("vivo");
+    toast("De vuelta a la red en vivo");
+  }
+  function pintarVivo() {
+    const b = $("#bVivo"), t = $("#vivoTxt"), vv = V.vivo;
+    const n = vv.estado ? vv.estado.fuentes.length : 0;
+    const err = vv.estado ? vv.estado.fuentes.filter((f) => f.estado === "error").length : 0;
+    if (est.modo === "vivo" && vv.conectado) { b.className = "vivo-chip on" + (err ? " aviso" : ""); t.textContent = `EN VIVO · ${n - err}/${n} fuentes`; }
+    else if (est.modo === "demo" && est.modoPrevio === "vivo") { b.className = "vivo-chip pausa"; t.textContent = "En vivo en pausa · volver"; }
+    else if (est.modo === "vivo") { b.className = "vivo-chip caido"; t.textContent = "Servicio desconectado"; }
+    else if (vv.conectado) { b.className = "vivo-chip pausa"; t.textContent = "En vivo disponible · conectar"; }
+    else { b.className = "vivo-chip"; t.textContent = "Sin servicio en vivo"; }
+    const inv = vv.inventario || {};
+    const hall = [...((inv.ad || {}).hallazgos || []), ...((inv.entra || {}).hallazgos || []), ...((inv.bitdefender || {}).hallazgos || [])];
+    const np = $("#nPos");
+    np.textContent = hall.length ? hall.length : "–";
+    np.classList.toggle("alerta", hall.some((h) => h.sev >= 3));
+  }
+  function renderVivo() {
+    const s = $("#t-vivo"), vv = V.vivo;
+    if (est.modo !== "vivo" || !vv.estado) {
+      s.innerHTML = `<div class="panel" style="max-width:920px;margin:20px auto"><h3>Monitoreo en tiempo real</h3><div class="pasos-vt">
+        ${est.modo === "demo" && est.modoPrevio === "vivo" ? `<p>Estás viendo la demostración. <button class="btn pri" id="bVolverVivo">● Volver a en vivo</button></p>` :
+        `<p>${esc(vv.error || "SAURON se conecta a su servicio colector para mirar la red en tiempo real.")}</p>
+        <ol><li>Inicia el servicio en este equipo: doble clic en <code>SAURON.cmd</code> (o <code>python herramientas\\sauron_servicio.py</code>).</li>
+        <li>Abre la consola en <code>http://127.0.0.1:8765</code> o instálala como aplicación (Edge → <i>Instalar SAURON</i>).</li></ol>
+        <p><button class="btn pri" id="bProbarVivo">↻ Probar conexión</button></p>`}</div></div>`;
+      const pv = $("#bProbarVivo"); if (pv) pv.onclick = () => V.vivo.conectar(cfgUsuario).then((ok) => (ok ? iniciarVivo() : (toast("No responde el servicio en este equipo"), renderVivo())));
+      const vb = $("#bVolverVivo"); if (vb) vb.onclick = volverVivo;
+      return;
+    }
+    const e = vv.estado;
+    const ahora = Date.now();
+    // actividad por minuto, última hora, apilada por fuente
+    const fidDe = {}; est.archivos.forEach((a) => { if (a.vivo) fidDe[a.nombre] = a.fid; });
+    const buckets = Array.from({ length: 60 }, () => ({}));
+    for (let i = est.eventos.length - 1; i >= 0; i--) {
+      const ev = est.eventos[i];
+      const m = Math.floor((ahora - ev.ts) / 60000);
+      if (m >= 60) break;
+      if (m < 0) continue;
+      const f = fidDe[ev.archivo] || "otro";
+      buckets[59 - m][f] = (buckets[59 - m][f] || 0) + 1;
+    }
+    const maxB = Math.max(1, ...buckets.map((b) => Object.values(b).reduce((a, x) => a + x, 0)));
+    const ultHora = buckets.reduce((a, b) => a + Object.values(b).reduce((x, y) => x + y, 0), 0);
+    const incs = est.incidentes.slice(0, 6);
+    const dets = [...est.detecciones].sort((a, b) => b.ts - a.ts).slice(0, 12);
+    const ultimos = est.eventos.slice(-30).reverse();
+    const ESTADO = { ok: ["ok", "operando"], error: ["err", "con error"], iniciando: ["ini", "iniciando"] };
+    s.innerHTML = `
+      <div class="vivo-cab"><span class="latido"></span><div><b>Monitoreando ${e.fuentes.length} fuentes en tiempo real</b>
+        <div class="muted">Servicio en ${esc(e.equipo)} · ventana de ${ventanaVivo()} h · ${est.eventos.length.toLocaleString("es-CL")} eventos en análisis · ${ultHora.toLocaleString("es-CL")} en la última hora · recibido ${vv.ultimoSondeo ? hace(vv.ultimoSondeo) : "—"}</div></div>
+        <div class="esp" style="flex:1"></div><span class="muted mono">${new Date().toLocaleTimeString("es-CL")}</span></div>
+      <div class="fuentes-grid">${e.fuentes.map((f) => {
+        const [c, txt] = ESTADO[f.estado] || ["ini", f.estado];
+        return `<div class="fuente ${c}" style="--c:${COLOR_FUENTE[f.id] || "#a8a0a8"}"><div class="f-cab"><i></i><b>${esc(f.nombre)}</b><span class="esp" style="flex:1"></span><span class="f-n">${f.por_min}<small>/min</small></span></div>
+          <div class="f-det">${esc(f.detalle || "")}</div>
+          <div class="f-pie">${txt} · ${f.total.toLocaleString("es-CL")} registros · ${f.ultimo_ok ? "último OK " + hace(f.ultimo_ok * 1000) : "sin datos aún"}</div>
+          ${f.error ? `<div class="err" style="font-size:12px;margin-top:4px">${esc(f.error)}</div>` : ""}</div>`;
+      }).join("")}</div>
+      <div class="dos" style="margin-top:16px">
+        <div class="panel"><h3>Actividad por minuto · última hora</h3>
+          <div class="barras">${buckets.map((b, i) => `<div class="col" title="hace ${59 - i} min: ${Object.entries(b).map(([k, v]) => `${V.vivo.NOMBRES[k] || k} ${v}`).join(", ") || "sin eventos"}">${Object.entries(b).map(([k, v]) => `<i style="height:${(v / maxB) * 100}%;background:${COLOR_FUENTE[k] || "#a8a0a8"}"></i>`).join("")}</div>`).join("")}</div>
+          <div class="leyenda-f">${Object.entries(COLOR_FUENTE).filter(([k]) => e.fuentes.some((f) => f.id === k)).map(([k, c]) => `<span><i style="background:${c}"></i>${V.vivo.NOMBRES[k]}</span>`).join("")}</div></div>
+        <div class="panel"><h3>Incidentes activos <span style="flex:1"></span><button class="btn peq" data-ir="incidentes">Ver todos</button></h3>
+          ${incs.length ? incs.map((i) => `<div class="inc-mini" data-id="${esc(i.id)}">${V.anillo(i.score, i.banda.sev, 40)}<div><b>${esc(i.titulo)}</b><div class="muted" style="font-size:12px">${fmtFecha(i.ts).slice(11, 16)} → ${fmtFecha(i.tsFin).slice(11, 16)} · ${i.detecciones.length} det. · ${i.fuentes.map(esc).join(", ")}</div></div></div>`).join("")
+          : `<div class="vacio" style="padding:30px">Sin incidentes en la ventana actual.</div>`}</div>
+      </div>
+      <div class="dos" style="margin-top:16px">
+        <div class="panel"><h3>Últimas detecciones</h3>${dets.length ? `<div class="tl">${dets.map((d) => `<div class="tl-item"><div class="h">${fmtHora(d.ts)}</div><div class="dot" style="background:var(--s${d.sev})"></div><div><div class="ti">${esc(d.titulo)}</div><div class="rs">${esc(d.resumen).slice(0, 180)}</div></div></div>`).join("")}</div>` : `<div class="vacio" style="padding:30px">Sin detecciones todavía.</div>`}</div>
+        <div class="panel"><h3>Eventos recientes</h3><div class="ticker">${ultimos.map((x) => `<div class="tk"><span class="mono dim">${fmtHora(x.ts)}</span><span class="chip">${esc(x.fuente)}</span><span class="${x.accion === "falla" || x.accion === "bloqueo" ? "err" : ""}">${esc(x.tipo)}${x.accion && x.accion !== "info" ? " · " + esc(x.accion) : ""}</span><span>${esc(x.usuario || "")}</span><span class="mono dim">${esc(x.srcip || x.srcHost || "")}${x.dstip ? " → " + esc(x.dstip) : ""}</span><span class="dim tk-d">${esc(x.detalle).slice(0, 90)}</span></div>`).join("")}</div></div>
+      </div>`;
+    $$("[data-ir]", s).forEach((b) => (b.onclick = () => irTab(b.dataset.ir)));
+    $$(".inc-mini", s).forEach((c) => (c.onclick = () => { est.sel = c.dataset.id; irTab("incidentes"); }));
+  }
+  // ------------------------------------------------------------------ postura
+  function notaPostura(hall) {
+    // Cada hallazgo descuenta un porcentaje de lo que queda: la nota baja con cada problema pero nunca llega a cero por acumulación
+    const peso = { 4: 0.10, 3: 0.06, 2: 0.03, 1: 0.01 };
+    return Math.round(100 * hall.reduce((a, h) => a * (1 - (peso[h.sev] || 0)), 1));
+  }
+  function renderPostura() {
+    const s = $("#t-postura"), inv = V.vivo.inventario;
+    if (!inv || !Object.keys(inv).length) {
+      s.innerHTML = `<div class="vacio">${est.modo === "vivo" ? "Leyendo el inventario del AD, Entra ID y Bitdefender… (la primera lectura toma unos segundos)" : "La postura se calcula con el servicio en vivo conectado al AD, Entra ID y Bitdefender."}</div>`;
+      return;
+    }
+    const ad = inv.ad || {}, en = inv.entra || {}, bd = inv.bitdefender || {};
+    const ra = ad.resumen || {}, re = en.resumen || {}, rb = bd.resumen || {};
+    const hall = [...(ad.hallazgos || []), ...(en.hallazgos || []), ...(bd.hallazgos || [])].sort((a, b) => b.sev - a.sev || b.n - a.n);
+    const nota = notaPostura(hall);
+    const sevNota = nota >= 80 ? 1 : nota >= 60 ? 2 : nota >= 40 ? 3 : 4;
+    const kpi = (v, l, cls = "") => `<div class="kpi ${cls}"><div class="v">${v}</div><div class="l">${l}</div></div>`;
+    s.innerHTML = `
+      <div class="postura-cab panel"><div>${V.anillo(nota, sevNota, 96)}</div><div><h2 style="margin:0 0 6px">Postura de seguridad: ${nota}/100</h2>
+        <div class="muted">Calculada sobre ${hall.length} hallazgos del Active Directory, Entra ID y Bitdefender. Cada hallazgo resta según su gravedad; corregirlos sube la nota.</div>
+        <div class="muted" style="font-size:12px;margin-top:6px">Leído: AD ${ad.leido ? hace(ad.leido * 1000) : "—"} · Entra ID ${en.leido ? hace(en.leido * 1000) : "—"} · Bitdefender ${bd.leido ? hace(bd.leido * 1000) : "—"}</div></div></div>
+      <div class="kpis" style="margin-top:16px">
+        ${kpi(`${ra.habilitados ?? "—"}<span class="kpi-s"> / ${ra.usuarios ?? "—"}</span>`, `cuentas habilitadas en el AD (${esc(ra.dominio || "")})`)}
+        ${kpi(ra.privilegiados ?? "—", "cuentas con privilegios en el AD", ra.privilegiados > 10 ? "alerta" : "")}
+        ${kpi(`${ra.equipos_habilitados ?? "—"}`, `equipos en el dominio · ${(ra.dcs || []).length} DC · ${ra.gpos ?? "—"} GPO`)}
+        ${kpi(`${re.admins_globales ?? "—"}`, `administradores globales en Entra ID (${re.cuentas ?? "—"} cuentas, ${re.invitados ?? "—"} invitados)`, re.admins_globales > 4 ? "alerta" : "")}
+        ${kpi(`${rb.protegidos ?? "—"}<span class="kpi-s"> / ${rb.equipos ?? "—"}</span>`, `equipos protegidos por Bitdefender${rb.sin_agente ? ` · ${rb.sin_agente} sin agente` : ""}`)}
+      </div>
+      <div class="panel" style="margin-top:16px"><h3>Hallazgos priorizados</h3>
+        ${hall.map((h) => `<div class="hallazgo s${h.sev}"><div class="h-cab"><span class="chip s${h.sev}">${V.SEV[h.sev]}</span><span class="chip">${esc(h.origen)}</span><b>${esc(h.titulo)}</b></div>
+          <div class="h-det">${esc(h.detalle)}</div><div class="h-acc"><b>Qué hacer:</b> ${esc(h.accion)}</div>
+          ${h.objetos && h.objetos.length ? `<details><summary>Ver ${h.n} afectado(s)</summary><div class="objs">${h.objetos.map((o) => `<span>${esc(o)}</span>`).join("")}${h.n > h.objetos.length ? `<span class="dim">… y ${h.n - h.objetos.length} más</span>` : ""}</div></details>` : ""}</div>`).join("")}
+      </div>
+      <div class="dos" style="margin-top:16px">
+        <div class="panel"><h3>Grupos privilegiados del AD</h3><table class="t"><thead><tr><th>Grupo</th><th>Miembros</th><th></th></tr></thead><tbody>
+          ${(ad.grupos || []).map((g) => `<tr><td>${esc(g.nombre)}${g.privilegiado ? "" : ' <span class="dim">(vigilado)</span>'}</td><td><b>${g.miembros.length}</b></td><td>${g.miembros.length ? `<details><summary class="muted">ver</summary><div class="objs">${g.miembros.map((m) => `<span>${esc(m)}</span>`).join("")}</div></details>` : ""}</td></tr>`).join("")}</tbody></table></div>
+        <div class="panel"><h3>Roles con miembros en Entra ID</h3><table class="t"><thead><tr><th>Rol</th><th>Miembros</th><th></th></tr></thead><tbody>
+          ${(en.roles || []).map((r) => `<tr><td>${esc(r.nombre)}</td><td><b>${r.miembros.length}</b></td><td><details><summary class="muted">ver</summary><div class="objs">${r.miembros.map((m) => `<span>${esc(m)}</span>`).join("")}</div></details></td></tr>`).join("")}</tbody></table></div>
+      </div>
+      <div class="panel" style="margin-top:16px"><h3>Sistemas operativos con Bitdefender</h3><div class="ents">${(rb.sistemas || []).map(([so, n]) => `<span class="chip">${esc(so)} · <b>${n}</b></span>`).join("")}</div>
+        <div class="muted" style="padding:0 16px 14px;font-size:12.5px">Política de contraseñas del dominio: largo mínimo ${ra.politica ? ra.politica.largo_min : "—"}, bloqueo tras ${ra.politica ? ra.politica.umbral_bloqueo : "—"} intentos, historial de ${ra.politica ? ra.politica.historial : "—"}, vigencia ${ra.politica ? ra.politica.vigencia_dias : "—"} días.</div></div>`;
   }
 
   // ================================================================== presentación guiada
@@ -669,9 +891,9 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
   const panelDe = (sel) => { const e = $(sel); return e ? e.closest(".panel") || e : null; };
   const TOUR = [
     { t: "De miles de líneas a una historia", go: () => irTab("evidencias"), sel: () => $(".kpis"),
-      x: () => `Cargamos ${est.archivos.length} archivos de un ataque simulado: ${fmtN(est.eventos.length)} eventos del firewall, del dominio Windows, de un servidor Linux, de Entra ID, de Microsoft 365 y del antivirus. Revisados por separado no muestran un ataque que salta de un sistema a otro. VIGÍA los junta y cuenta la historia.` },
+      x: () => `Cargamos ${est.archivos.length} archivos de un ataque simulado: ${fmtN(est.eventos.length)} eventos del firewall, del dominio Windows, de un servidor Linux, de Entra ID, de Microsoft 365 y del antivirus. Revisados por separado no muestran un ataque que salta de un sistema a otro. SAURON los junta y cuenta la historia.` },
     { t: "Cadena de custodia", go: () => irTab("evidencias"), sel: () => panelDe("#t-evidencias table"),
-      x: "VIGÍA reconoce solo el formato de cada archivo y calcula su huella SHA-256. La página no puede conectarse a internet y nunca modifica los originales, así que la evidencia sirve para una investigación o una auditoría." },
+      x: "SAURON reconoce solo el formato de cada archivo y calcula su huella SHA-256. La página no puede conectarse a internet y nunca modifica los originales, así que la evidencia sirve para una investigación o una auditoría." },
     { t: "Los agentes de detección", go: () => irTab("flujo"), sel: () => panelDe("#sankey"),
       x: "A la izquierda, las fuentes de evidencia; al centro, 10 agentes especializados que revisan cada evento; a la derecha, los incidentes correlacionados. El grosor de cada banda es la cantidad de hallazgos. Pasa el mouse por un nodo para seguir su recorrido." },
     { t: "Qué busca cada agente", go: () => irTab("flujo"), sel: () => $(".agentes"),
@@ -683,23 +905,27 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
     { t: "¿Por qué 100 puntos?", go: () => elegirInc(0), sel: () => $(".det-cab"),
       x: "El puntaje no es una caja negra: suma la severidad de los hallazgos, cuántas etapas del ataque se observan, cuántas fuentes independientes coinciden y si hay evidencia de que el atacante logró entrar. Cada parte se muestra a la derecha." },
     { t: "La película del ataque", go: () => { const i = elegirInc(0); rep.vel = 2; $("#selVel").value = "2"; reproducir(i); }, sel: () => $(".repro"),
-      x: "VIGÍA reproduce el ataque en orden: password spraying contra la VPN, entrada con la cuenta tecnico.faena, barrido de la red interna, fuerza bruta al dominio, robo de la cuenta svc_backup, cuenta nueva en Domain Admins, malware, comunicación con el atacante, 1,1 GB enviados afuera y borrado de los registros." },
+      x: "SAURON reproduce el ataque en orden: password spraying contra la VPN, entrada con la cuenta tecnico.faena, barrido de la red interna, fuerza bruta al dominio, robo de la cuenta svc_backup, cuenta nueva en Domain Admins, malware, comunicación con el atacante, 1,1 GB enviados afuera y borrado de los registros." },
     { t: "Paciente cero y origen", go: () => { elegirInc(0); }, sel: () => $(".lienzo"),
       x: () => { const i = incN(0); return `El nodo P0 es la primera identidad interna comprometida (${i.p0 ? i.p0.v : "—"}) y ORIGEN es la IP externa donde empezó todo (${i.origen ? i.origen.v : "—"}). Así se sabe qué contener primero: esa cuenta, esa IP y los equipos que tocó. Los nodos se pueden arrastrar.`; } },
     { t: "Evidencia original en cada paso", go: () => { elegirInc(0); const it = $('#tl .tl-item[data-i="1"]'); if (it) it.click(); }, sel: () => $('#tl .tl-item[data-i="1"]'),
       x: "Cada paso de la línea de tiempo trae su técnica MITRE y las líneas exactas del registro original, con archivo y número de línea, para verificarlo sin depender de la herramienta." },
     { t: "Reputación en VirusTotal, en forma continua", go: () => irTab("vt"), sel: () => $("#t-vt .kpis"),
-      x: "VIGÍA consulta en VirusTotal las IP, dominios y archivos de la evidencia, partiendo por los incidentes más graves. Lo que resulta malicioso entra como un hallazgo más y sube el puntaje. La key queda en un puente local y a internet solo salen indicadores, nunca los registros. (En la demo, los resultados son simulados.)" },
+      x: "SAURON consulta en VirusTotal las IP, dominios y archivos de la evidencia, partiendo por los incidentes más graves. Lo que resulta malicioso entra como un hallazgo más y sube el puntaje. La key queda en un puente local y a internet solo salen indicadores, nunca los registros. (En la demo, los resultados son simulados.)" },
     { t: "Otro ataque: robo de una cuenta de Microsoft 365", go: () => { const i = elegirInc(1); rep.vel = 1; reproducir(i); }, sel: () => $(".repro"),
       x: "Bombardeo de solicitudes MFA contra la cuenta recepcion hasta que la persona aprobó una, acceso desde Estados Unidos y una regla oculta que reenvía su correo a una dirección externa. Es uno de los ataques más comunes hoy, y aquí se ve completo en segundos." },
     { t: "Triage y protección de datos", go: () => elegirInc(1), sel: () => panelDe(".triage"),
-      x: "Cada incidente lleva estado, responsable y notas. Si pudo afectar datos personales, VIGÍA lo marca y recuerda evaluar con el encargado de protección de datos la notificación que exige la Ley 21.719." },
+      x: "Cada incidente lleva estado, responsable y notas. Si pudo afectar datos personales, SAURON lo marca y recuerda evaluar con el encargado de protección de datos la notificación que exige la Ley 21.719." },
     { t: "Informe en un clic", go: () => elegirInc(0), sel: () => $("#bInforme"),
       x: "Un clic genera el informe del incidente: puntaje, historia, grafo, línea de tiempo, entidades y huellas SHA-256 de la evidencia. Sirve para la gerencia, un comité o un auditor." },
     { t: "Búsqueda en todos los registros", go: () => { irTab("eventos"); const f = $("#fTexto"); if (f) { f.value = "svc_backup"; filtrarEventos(); } }, sel: () => $(".filtros"),
       x: "Para investigar a mano: se busca una IP, una cuenta o un equipo en todos los registros a la vez. Aquí, todo lo que hizo la cuenta svc_backup, en el dominio, en los servidores y en el Linux." },
-    { t: "Sin servidores, sin licencias, sin sacar datos", go: () => irTab("evidencias"), sel: () => $(".zona"),
-      x: "VIGÍA es un solo archivo que corre en el navegador, más un puente opcional para VirusTotal. Siguiente paso: cargar registros reales de la red, ajustar los umbrales a lo normal en la empresa y usarlo en cada revisión de incidentes." },
+    { t: "Esto no es solo una demo: la red en vivo", vivo: true, go: () => { if (V.vivo.conectado || est.modoPrevio === "vivo") { volverVivoDesdeTour(); } else irTab("vivo"); }, sel: () => $(".fuentes-grid") || $("#t-vivo .panel"),
+      x: () => V.vivo.conectado ? "SAURON está leyendo ahora mismo el FortiGate, los controladores de dominio, el Active Directory, los servidores Linux, Bitdefender y Entra ID, en solo lectura. Los nombres de las personas quedan ocultos para proyectar (botón ◐ Privacidad)." : "Con el servicio SAURON corriendo en la red, esta vista muestra en tiempo real el FortiGate, los controladores de dominio, el AD, los servidores Linux, Bitdefender y Entra ID." },
+    { t: "Postura: cómo estamos hoy", vivo: true, go: () => irTab("postura"), sel: () => $(".postura-cab") || $("#t-postura .vacio"),
+      x: "La postura revisa el Active Directory, Entra ID y Bitdefender buscando lo que un atacante aprovecharía: administradores de más, claves que no vencen, cuentas olvidadas, sistemas sin soporte. Cada hallazgo trae qué hacer, y la nota sube a medida que se corrigen." },
+    { t: "Sin servidores, sin licencias, sin sacar datos", vivo: true, go: () => irTab("evidencias"), sel: () => $(".zona"),
+      x: "SAURON corre en un equipo de la red, lee todo en solo lectura y no saca datos fuera. Siguiente paso: dejar el servicio en un servidor 24/7 y conectar el syslog del FortiGate para ver el 100 % del tráfico. Siguiente paso: cargar registros reales de la red, ajustar los umbrales a lo normal en la empresa y usarlo en cada revisión de incidentes." },
   ];
   let tourI = -1;
   function reaplicarFoco() {
@@ -724,7 +950,12 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
     tourI = i;
     const p = TOUR[i];
     detener();
-    if (!est.esDemo) await cargarDemo();
+    if (!est.esDemo && !p.vivo) {
+      await cargarDemo();
+      // esperar los resultados simulados de VirusTotal para que no reinicien la reproducción a mitad de un paso
+      for (let k = 0; k < 60 && (V.vt.cola.length || V.vt.enCurso); k++) await new Promise((r) => setTimeout(r, 100));
+      clearTimeout(tmVT); analizar();
+    }
     if (p.go) p.go();
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     $("#tourN").textContent = `Paso ${i + 1} de ${TOUR.length}`;
@@ -737,7 +968,18 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
     focoEn(p.sel && p.sel());
   }
   function tourIniciar(k) { document.body.classList.add("en-tour"); $("#tour").classList.remove("oculto"); tourIr(typeof k === "number" ? k : 0); }
-  function tourSalir() { tourI = -1; document.body.classList.remove("en-tour"); $("#tour").classList.add("oculto"); focoEn(null); detener(); }
+  function tourSalir(sinVolver) {
+    tourI = -1; document.body.classList.remove("en-tour"); $("#tour").classList.add("oculto"); focoEn(null); detener();
+    if (!sinVolver && est.modo === "demo" && est.modoPrevio === "vivo") volverVivo();
+  }
+  function volverVivoDesdeTour() {
+    if (est.modo !== "vivo") {
+      est.archivos = []; est.eventos = []; est.detecciones = []; est.incidentes = []; est.sel = null; est.esDemo = false;
+      V.vt.cola = []; V.vt.demo = null; est.modo = "vivo"; enlazarVivo(); V.vivo.reiniciar();
+    }
+    if (!priv.activo) { priv.activo = true; construirMascara(); $("#bPriv").classList.add("on"); toast("Datos personales ocultos para proyectar (◐ Privacidad para mostrarlos)"); }
+    irTab("vivo");
+  }
 
   // ================================================================== arranque
   function iniciar() {
@@ -760,9 +1002,17 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
         if (est.tab === "incidentes" && inc && $("#grafo")) { rep.graf = V.grafo($("#grafo"), inc, est.cfg); rep.graf.hasta(rep.i); }
       }, 250);
     });
-    $("#bLimpiar").onclick = () => limpiar(true);
     $("#bAjustes").onclick = abrirAjustes;
     $("#bVT").onclick = () => irTab("vt");
+    $("#bVivo").onclick = () => (est.modo === "demo" && est.modoPrevio === "vivo" ? volverVivo() : est.modo !== "vivo" && V.vivo.conectado ? volverVivo() : irTab("vivo"));
+    $("#novedades").onclick = () => { $("#novedades").classList.add("oculto"); irTab(est.tab); };
+    $("#bPriv").onclick = () => {
+      priv.activo = !priv.activo;
+      if (priv.activo) construirMascara();
+      $("#bPriv").classList.toggle("on", priv.activo);
+      toast(priv.activo ? "Datos personales ocultos" : "Datos personales visibles");
+      renderTodo(); irTab(est.tab);
+    };
     V.vt.onCambio = alCambiarVT;
     V.vt.sondear(() => ({ est, cfg: est.cfg && est.cfg.vtActivo !== undefined ? est.cfg : V.prepararCfg(cfgUsuario) }));
     est.cfg = V.prepararCfg(cfgUsuario);
@@ -790,9 +1040,16 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
       if (e.key === "ArrowLeft") $("#bAnt").click();
     });
     renderTodo();
-    // atajos por URL: #demo&tab=incidentes&inc=1&paso=5
+    if (/^https?:$/.test(location.protocol) && "serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+    // atajos por URL: #demo&tab=incidentes&inc=1&paso=5 · #vivo&tab=postura&privado
     const p = new URLSearchParams(location.hash.slice(1));
-    if (p.has("presentacion")) tourIniciar(Math.max(0, Number(p.get("paso") || 1) - 1));
+    if (p.has("privado")) { priv.activo = true; $("#bPriv").classList.add("on"); }
+    const conexion = V.vivo.conectar(cfgUsuario);
+    conexion.then((ok) => {
+      if (ok && !p.has("demo") && !p.has("presentacion")) { iniciarVivo(false); irTab(p.get("tab") || "vivo"); }
+      else { if (ok) est.modoPrevio = "vivo"; pintarVivo(); }
+    });
+    if (p.has("presentacion")) conexion.then(() => tourIniciar(Math.max(0, Number(p.get("paso") || 1) - 1)));
     else if (p.has("demo")) {
       cargarDemo().then(() => {
         if (p.get("tab")) irTab(p.get("tab"));

@@ -1,13 +1,13 @@
-/* VIGÍA — inteligencia de VirusTotal en análisis continuo.
+/* SAURON — inteligencia de VirusTotal en análisis continuo.
  *
  * La página nunca habla directo con VirusTotal ni guarda una API key: consulta al puente local
- * (herramientas/vigia_puente.py) en 127.0.0.1, que tiene la key, respeta la cuota y solo envía
+ * (herramientas/sauron_servicio.py) en 127.0.0.1, que tiene la key, respeta la cuota y solo envía
  * indicadores (IP, dominio, hash). En la demostración usa resultados simulados y marcados.
  */
 (function (g) {
   "use strict";
-  const V = g.VIGIA;
-  const LS = "vigia.vt.cache.v1";
+  const V = g.SAURON;
+  const LS = "sauron.vt.cache.v1";
   const RE_HASH = /^[a-f0-9]{32}$|^[a-f0-9]{40}$|^[a-f0-9]{64}$/i;
   const RE_DOM = /^(?=.{3,253}$)([a-z0-9-]{1,63}\.)+[a-z]{2,63}$/i;
 
@@ -60,7 +60,7 @@
    * @param cfg configuración preparada (vtActivo, vtMax, vtTTLh, interno())
    */
   function planificar(est, cfg) {
-    const demo = est.esDemo && g.VIGIA_DEMO && g.VIGIA_DEMO.vt;
+    const demo = est.esDemo && g.SAURON_DEMO && g.SAURON_DEMO.vt;
     vt.demo = demo || null;
     if (!cfg.vtActivo && !demo) { vt.cola = []; vt.estado = "apagado"; vt.onCambio(); return; }
     const pts = new Map();
@@ -103,7 +103,7 @@
       vt.estado = "error"; vt.error = j.error || `El puente respondió ${codigo}`;
     } catch (e) {
       vt.estado = "sin-puente";
-      vt.error = "No se encontró el puente local. Ejecuta herramientas/vigia_puente.py en este equipo.";
+      vt.error = "No se encontró el puente local. Ejecuta herramientas/sauron_servicio.py en este equipo.";
     }
     return false;
   }
@@ -130,7 +130,7 @@
         if (vt.demo && vt.demo[k]) { // demostración: simulado, sin red
           vt.estado = "simulado";
           vt.enCurso = it; vt.onCambio();
-          await espera(450);
+          await espera(120);
           vt.cola.shift();
           vt.resultados.set(k, Object.assign({}, vt.demo[k], { consultado: Date.now() / 1000, simulado: true }));
           vt.enCurso = null; vt.consultadasSesion++; vt.onCambio(true);
