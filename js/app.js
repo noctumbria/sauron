@@ -3,6 +3,9 @@
   "use strict";
   const V = window.SAURON;
   const { fmtFecha, fmtHora, fmtDur, fmtBytes } = V;
+  // Edición: «oficial» (solo datos reales), «beta» (demostración con datos ficticios) o «dev» (dev.html, todo)
+  const ED = window.SAURON_EDICION || "dev", OFICIAL = ED === "oficial", BETA = ED === "beta";
+  const VERSION_APP = window.SAURON_VERSION || "dev";
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 
@@ -1365,6 +1368,9 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
       error: "VirusTotal: error",
     }[vt.estado] || "VirusTotal";
     b.className = `vt-chip ${vt.estado}${trabajando ? " trabajando" : ""}`;
+    const vtVisible = !OFICIAL || vt.estado !== "apagado" || !!(V.vivo.estado || {}).virustotal;
+    b.classList.toggle("oculto", !vtVisible);
+    $("#tabs [data-tab=vt]").classList.toggle("oculto", !vtVisible);
     $("#vtTxt").textContent = vt.pausado && vt.estado !== "apagado" ? "VirusTotal en pausa" : txt;
     const malos = [...vt.resultados.values()].filter((r) => V.vt.veredicto(r).c === "mal").length;
     const n = $("#nVT");
@@ -1524,11 +1530,19 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
     const n = fu.length, ok = fu.filter((f) => f.estado === "ok").length, ini = fu.filter((f) => f.estado === "iniciando").length, mal = fu.filter((f) => f.estado === "error");
     const volver = vv.conectado || est.modoPrevio === "vivo" ? ` <button class="btn peq" data-modo="vivo">Volver a los datos reales</button>` : "";
     let cls, html;
+    if (BETA) {
+      cls = est.modo === "demo" || !est.archivos.length ? "demo" : "archivos";
+      html = est.modo === "demo" || !est.archivos.length
+        ? `<i></i><b>SAURON BETA · DEMOSTRACIÓN CON DATOS FICTICIOS.</b> Ataque simulado a una empresa de ejemplo. Esta edición no se conecta a ninguna red real: los datos reales están en SAURON OFICIAL.`
+        : `<i></i><b>SAURON BETA · ARCHIVOS CARGADOS A MANO (${est.archivos.length}).</b> Análisis de esos archivos en este equipo; no es monitoreo en vivo.`;
+      bd.className = "modo-banda " + cls; bd.innerHTML = html; return;
+    }
     if (!vv.intentado && est.modo !== "demo") { cls = "archivos"; html = `<i></i><b>Conectando con el servicio SAURON…</b>`; }
     else if (est.modo === "demo") { cls = "demo"; html = `<i></i><b>DEMOSTRACIÓN · DATOS FICTICIOS.</b> Ataque simulado a una empresa de ejemplo: nada de esto ocurrió en ${esc(dom || "tu red")}.${volver}`; }
     else if (est.modo === "archivos" && est.archivos.length) { cls = "archivos"; html = `<i></i><b>ARCHIVOS CARGADOS A MANO (${est.archivos.length}).</b> Es un análisis de esos archivos, no el monitoreo en vivo.${volver}`; }
     else if (est.modo === "vivo" && vv.conectado) { cls = "real"; html = `<i></i><b>DATOS REALES EN VIVO</b> · ${dom ? esc(dom) + " · " : ""}${ok}/${n} fuentes al día${ini ? ` (${ini} arrancando)` : ""}${mal.length ? ` · <span class="ojo">con error: ${esc(mal.map((f) => f.nombre).join(", "))}</span>` : ""} · último dato ${vv.ultimoSondeo ? hace(vv.ultimoSondeo) : "—"} · ventana de ${ventanaVivo()} h · servicio ${esc((vv.estado || {}).equipo || "")} ${esc((vv.estado || {}).version ? "v" + vv.estado.version : "")} · solo lectura${est.archivos.some((x) => !x.vivo) ? ` · <span class="ojo">además hay ${est.archivos.filter((x) => !x.vivo).length} archivo(s) cargados a mano mezclados</span>` : ""}`; }
     else if (est.modo === "vivo") { cls = "caido"; html = `<i></i><b>SIN CONEXIÓN CON EL SERVICIO.</b> Lo que ves son los últimos datos reales recibidos; reintentando cada pocos segundos.`; }
+    else if (OFICIAL) { cls = "caido"; html = `<i></i><b>SIN CONEXIÓN CON EL SERVICIO SAURON.</b> Ábrela con el acceso directo SAURON OFICIAL de este equipo: el servicio arranca solo al iniciar sesión. Para una demostración usa SAURON BETA.`; }
     else { cls = "publica"; html = `<i></i><b>VERSIÓN DE DEMOSTRACIÓN SIN DATOS REALES.</b> Los datos reales solo aparecen en la app SAURON instalada, con su servicio corriendo en el equipo. Aquí puedes ver la demo o cargar registros a mano.`; }
     bd.className = "modo-banda " + cls;
     bd.innerHTML = html;
@@ -1687,6 +1701,9 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
     { t: "Sin servidores, sin licencias, sin sacar datos", vivo: true, go: () => irTab("evidencias"), sel: () => $(".zona"),
       x: "SAURON corre en un equipo de la red, lee todo en solo lectura y no saca datos fuera. Siguiente paso: dejar el servicio en un servidor 24/7 y conectar el syslog del FortiGate para ver el 100 % del tráfico. Siguiente paso: cargar registros reales de la red, ajustar los umbrales a lo normal en la empresa y usarlo en cada revisión de incidentes." },
   ];
+  if (BETA) TOUR.splice(0, TOUR.length, ...TOUR.filter((p) => !p.vivo), {
+    t: "Fin de la demostración", go: () => elegirInc(0), sel: () => $(".det-cab") || $("#t-incidentes"),
+    x: "Todo lo que viste fue un ataque simulado con datos ficticios. En la operación real, SAURON OFICIAL hace lo mismo en vivo con los registros del firewall, de los controladores de dominio, de los servidores Linux, del antivirus y de Microsoft 365, más la postura del Active Directory y las alertas del CSIRT Nacional: en solo lectura y sin sacar datos de la red." });
   let tourI = -1;
   function reaplicarFoco() {
     const p = TOUR[tourI];
@@ -1830,6 +1847,21 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
     // atajos por URL: #demo&tab=incidentes&inc=1&paso=5 · #vivo&tab=postura&privado
     const p = new URLSearchParams(location.hash.slice(1));
     if (p.has("privado")) { priv.activo = true; $("#bPriv").classList.add("on"); }
+    // identidad de la edición
+    $("#edBadge").textContent = OFICIAL ? `OFICIAL · ${VERSION_APP.replace(/\.0$/, "")}` : BETA ? "BETA · DEMOSTRACIÓN" : "DESARROLLO";
+    $("#edSub").textContent = OFICIAL ? "Centro de Operaciones de Seguridad" : BETA ? "Edición de demostración · datos ficticios" : "Centro de operaciones de seguridad";
+    if (OFICIAL) { const bc = $("#bCargar"); bc.textContent = "⤓ Analizar archivos"; bc.classList.remove("pri"); bc.title = "Analiza registros exportados a mano (se suman a los datos en vivo, avisando en la franja)"; }
+    if (BETA) $("#bVivo").style.display = "none"; // pintarVivo reescribe sus clases
+    if (BETA) { $("#bDemo").textContent = "↺ Reiniciar demo"; $("#bDemo").title = "Vuelve a cargar el ataque simulado desde cero"; }
+    if (BETA) { // la beta nunca toca la red real: carga el ataque simulado y, si se pidió, la presentación
+      pintarModo();
+      cargarDemo().then(() => {
+        if (p.has("presentacion")) tourIniciar(Math.max(0, Number(p.get("paso") || 1) - 1));
+        else { irTab(p.get("tab") || "incidentes"); if (p.get("inc")) { const i = est.incidentes[Number(p.get("inc")) - 1]; if (i) { est.sel = i.id; renderIncidentes(); } } }
+      });
+      return;
+    }
+    if (OFICIAL) { p.delete("demo"); p.delete("presentacion"); }
     const conexion = V.vivo.conectar(cfgUsuario);
     conexion.then((ok) => {
       if (ok && !p.has("demo") && !p.has("presentacion")) { iniciarVivo(false); irTab(p.get("tab") || "vivo"); }

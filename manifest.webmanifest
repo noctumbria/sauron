@@ -1,5 +1,5 @@
 {
-  "name": "SAURON — Centro de operaciones de seguridad",
+  "name": "SAURON OFICIAL — Centro de Operaciones de Seguridad",
   "short_name": "SAURON",
   "description": "Consola SOC: correlación de registros, detección en tiempo real y postura de seguridad.",
   "lang": "es-CL",
@@ -9,8 +9,23 @@
   "background_color": "#0d0809",
   "theme_color": "#7d1420",
   "icons": [
-    { "src": "img/icono-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-    { "src": "img/icono-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-    { "src": "img/icono-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    {
+      "src": "img/icono-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "img/icono-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "img/icono-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
   ]
 }

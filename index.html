@@ -3,13 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'self' http://127.0.0.1:* http://localhost:*; font-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'self'; manifest-src 'self'; form-action 'none'; base-uri 'none'">
+<script>window.SAURON_EDICION = "beta"; window.SAURON_VERSION = "1.0.0";</script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SAURON · Centro de operaciones de seguridad</title>
+<title>SAURON BETA · Demostración con datos ficticios</title>
 <meta name="description" content="SAURON convierte miles de líneas de registros (firewall, dominio, Microsoft 365, antivirus, Linux) en incidentes con su historia de ataque. Corre en el navegador, sin red.">
 <meta name="color-scheme" content="dark">
-<meta name="theme-color" content="#7d1420">
-<link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230d0809'/%3E%3Cpath d='M2.5 16C8 7.5 24 7.5 29.5 16 24 24.5 8 24.5 2.5 16Z' fill='none' stroke='%23f2777f' stroke-width='2'/%3E%3Ccircle cx='16' cy='16' r='6' fill='%23d6303f'/%3E%3Cellipse cx='16' cy='16' rx='1.4' ry='5.2' fill='%230d0809'/%3E%3C/svg%3E">
+<meta name="theme-color" content="#8a5a00">
+<link rel="manifest" href="manifest-beta.webmanifest">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230d0809'/%3E%3Cpath d='M2.5 16C8 7.5 24 7.5 29.5 16 24 24.5 8 24.5 2.5 16Z' fill='none' stroke='%23ffd27a' stroke-width='2'/%3E%3Ccircle cx='16' cy='16' r='6' fill='%23e09a1a'/%3E%3Cellipse cx='16' cy='16' rx='1.4' ry='5.2' fill='%230d0809'/%3E%3C/svg%3E">
 <style>
 :root {
   color-scheme: dark;
@@ -502,9 +503,19 @@ nav.tabs button.on { border-bottom-color: var(--accent); }
 .modo-banda.caido { background: #2a0c10; color: #ffb3bb; }
 .modo-banda.caido i { background: var(--s4); }
 
+/* ---------- ediciones: OFICIAL (datos reales) y BETA (demostración) ---------- */
+.ed-oficial .solo-beta, .ed-beta .solo-oficial { display: none !important; }
+.ed-badge { display: inline-block; vertical-align: 3px; margin-left: 8px; padding: 2px 7px; border-radius: 5px; font: 600 10.5px/1.3 var(--sans);
+  letter-spacing: .08em; text-transform: uppercase; border: 1px solid var(--line2); color: var(--muted); }
+.ed-badge:empty { display: none; }
+.ed-oficial .ed-badge { color: #ffd9dc; border-color: #9d1d2b; background: linear-gradient(180deg, #5a0f18, #3a0a10); }
+.ed-beta .ed-badge { color: #2a1d07; border-color: #e0a020; background: linear-gradient(180deg, #ffcf6b, #e8a92e); }
+.ed-beta header.top { border-top: 3px solid #e8a92e; }
+.ed-beta .marca svg path { stroke: #ffcf6b; }
+
 </style>
 </head>
-<body>
+<body class="ed-beta">
 <header class="top">
   <div class="marca">
     <svg viewBox="0 0 32 32" aria-hidden="true">
@@ -513,26 +524,26 @@ nav.tabs button.on { border-bottom-color: var(--accent); }
       <path d="M1.5 16 C7.5 6.5, 24.5 6.5, 30.5 16 C24.5 25.5, 7.5 25.5, 1.5 16 Z" fill="none" stroke="url(#lg)" stroke-width="1.8"/>
       <circle cx="16" cy="16" r="6.4" fill="url(#ir)"/><ellipse cx="16" cy="16" rx="1.35" ry="5.6" fill="#0d0809"/>
     </svg>
-    <div><b>SAURON</b><br><span>Centro de operaciones de seguridad</span></div>
+    <div><b>SAURON</b> <span class="ed-badge" id="edBadge"></span><br><span id="edSub">Centro de operaciones de seguridad</span></div>
   </div>
-  <button class="vivo-chip" id="bVivo" title="Estado de la conexión en tiempo real"><i></i><span id="vivoTxt">Sin servicio</span></button>
+  <button class="vivo-chip solo-oficial" id="bVivo" title="Estado de la conexión en tiempo real"><i></i><span id="vivoTxt">Sin servicio</span></button>
   <span class="sello" id="sello" title="La página no puede conectarse a internet (solo al puente local de VirusTotal en 127.0.0.1, si lo activas) y nunca modifica los archivos que lees."><i></i><span id="selloTxt">Sin conexión · evidencia intacta</span></span>
   <button class="vt-chip" id="bVT" title="Inteligencia de VirusTotal"><i></i><span id="vtTxt">VirusTotal apagado</span></button>
   <div class="esp"></div>
   <input type="file" id="archivo" multiple hidden>
   <button class="btn pri" id="bCargar">＋ Cargar evidencia</button>
-  <button class="btn acento" id="bPresentar" title="Recorrido guiado con el escenario de demostración y, si el servicio está conectado, la red en vivo">◉ Presentación guiada</button>
-  <button class="btn" id="bDemo" title="Carga un ataque SIMULADO con datos ficticios (no son datos de tu red)">▶ Demo</button>
+  <button class="btn acento solo-beta" id="bPresentar" title="Recorrido guiado con el escenario de demostración y, si el servicio está conectado, la red en vivo">◉ Presentación guiada</button>
+  <button class="btn solo-beta" id="bDemo" title="Carga un ataque SIMULADO con datos ficticios (no son datos de tu red)">▶ Demo</button>
   <button class="btn" id="bPriv" title="Oculta nombres de cuentas y correos para proyectar en pantalla">◐ Privacidad</button>
   <button class="btn" id="bAjustes">⚙ Ajustes</button>
 </header>
 <nav class="tabs" id="tabs">
-  <button data-tab="vivo">En vivo</button>
+  <button data-tab="vivo" class="solo-oficial">En vivo</button>
   <button data-tab="evidencias" class="on">Evidencias <span class="n" id="nArch">0</span></button>
-  <button data-tab="flujo">Mapa de agentes</button>
+  <button data-tab="flujo" class="solo-beta">Mapa de agentes</button>
   <button data-tab="incidentes">Incidentes <span class="n" id="nInc">0</span></button>
-  <button data-tab="postura">Postura <span class="n" id="nPos">–</span></button>
-  <button data-tab="anci" title="Alertas de vulnerabilidades del CSIRT Nacional (ANCI), cruzadas con lo que tenemos">Alertas ANCI <span class="n" id="nAnci">–</span></button>
+  <button data-tab="postura" class="solo-oficial">Postura <span class="n" id="nPos">–</span></button>
+  <button data-tab="anci" class="solo-oficial" title="Alertas de vulnerabilidades del CSIRT Nacional (ANCI), cruzadas con lo que tenemos">Alertas ANCI <span class="n" id="nAnci">–</span></button>
   <button data-tab="vt">VirusTotal <span class="n" id="nVT">0</span></button>
   <button data-tab="eventos">Eventos <span class="n" id="nEv">0</span></button>
   <div class="buscador" role="search">
@@ -2807,6 +2818,9 @@ window.SAURON_DEMO = {"archivos": [{"nombre": "fortigate-fg-demo.log", "contenid
   "use strict";
   const V = window.SAURON;
   const { fmtFecha, fmtHora, fmtDur, fmtBytes } = V;
+  // Edición: «oficial» (solo datos reales), «beta» (demostración con datos ficticios) o «dev» (dev.html, todo)
+  const ED = window.SAURON_EDICION || "dev", OFICIAL = ED === "oficial", BETA = ED === "beta";
+  const VERSION_APP = window.SAURON_VERSION || "dev";
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 
@@ -4169,6 +4183,9 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
       error: "VirusTotal: error",
     }[vt.estado] || "VirusTotal";
     b.className = `vt-chip ${vt.estado}${trabajando ? " trabajando" : ""}`;
+    const vtVisible = !OFICIAL || vt.estado !== "apagado" || !!(V.vivo.estado || {}).virustotal;
+    b.classList.toggle("oculto", !vtVisible);
+    $("#tabs [data-tab=vt]").classList.toggle("oculto", !vtVisible);
     $("#vtTxt").textContent = vt.pausado && vt.estado !== "apagado" ? "VirusTotal en pausa" : txt;
     const malos = [...vt.resultados.values()].filter((r) => V.vt.veredicto(r).c === "mal").length;
     const n = $("#nVT");
@@ -4328,11 +4345,19 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
     const n = fu.length, ok = fu.filter((f) => f.estado === "ok").length, ini = fu.filter((f) => f.estado === "iniciando").length, mal = fu.filter((f) => f.estado === "error");
     const volver = vv.conectado || est.modoPrevio === "vivo" ? ` <button class="btn peq" data-modo="vivo">Volver a los datos reales</button>` : "";
     let cls, html;
+    if (BETA) {
+      cls = est.modo === "demo" || !est.archivos.length ? "demo" : "archivos";
+      html = est.modo === "demo" || !est.archivos.length
+        ? `<i></i><b>SAURON BETA · DEMOSTRACIÓN CON DATOS FICTICIOS.</b> Ataque simulado a una empresa de ejemplo. Esta edición no se conecta a ninguna red real: los datos reales están en SAURON OFICIAL.`
+        : `<i></i><b>SAURON BETA · ARCHIVOS CARGADOS A MANO (${est.archivos.length}).</b> Análisis de esos archivos en este equipo; no es monitoreo en vivo.`;
+      bd.className = "modo-banda " + cls; bd.innerHTML = html; return;
+    }
     if (!vv.intentado && est.modo !== "demo") { cls = "archivos"; html = `<i></i><b>Conectando con el servicio SAURON…</b>`; }
     else if (est.modo === "demo") { cls = "demo"; html = `<i></i><b>DEMOSTRACIÓN · DATOS FICTICIOS.</b> Ataque simulado a una empresa de ejemplo: nada de esto ocurrió en ${esc(dom || "tu red")}.${volver}`; }
     else if (est.modo === "archivos" && est.archivos.length) { cls = "archivos"; html = `<i></i><b>ARCHIVOS CARGADOS A MANO (${est.archivos.length}).</b> Es un análisis de esos archivos, no el monitoreo en vivo.${volver}`; }
     else if (est.modo === "vivo" && vv.conectado) { cls = "real"; html = `<i></i><b>DATOS REALES EN VIVO</b> · ${dom ? esc(dom) + " · " : ""}${ok}/${n} fuentes al día${ini ? ` (${ini} arrancando)` : ""}${mal.length ? ` · <span class="ojo">con error: ${esc(mal.map((f) => f.nombre).join(", "))}</span>` : ""} · último dato ${vv.ultimoSondeo ? hace(vv.ultimoSondeo) : "—"} · ventana de ${ventanaVivo()} h · servicio ${esc((vv.estado || {}).equipo || "")} ${esc((vv.estado || {}).version ? "v" + vv.estado.version : "")} · solo lectura${est.archivos.some((x) => !x.vivo) ? ` · <span class="ojo">además hay ${est.archivos.filter((x) => !x.vivo).length} archivo(s) cargados a mano mezclados</span>` : ""}`; }
     else if (est.modo === "vivo") { cls = "caido"; html = `<i></i><b>SIN CONEXIÓN CON EL SERVICIO.</b> Lo que ves son los últimos datos reales recibidos; reintentando cada pocos segundos.`; }
+    else if (OFICIAL) { cls = "caido"; html = `<i></i><b>SIN CONEXIÓN CON EL SERVICIO SAURON.</b> Ábrela con el acceso directo SAURON OFICIAL de este equipo: el servicio arranca solo al iniciar sesión. Para una demostración usa SAURON BETA.`; }
     else { cls = "publica"; html = `<i></i><b>VERSIÓN DE DEMOSTRACIÓN SIN DATOS REALES.</b> Los datos reales solo aparecen en la app SAURON instalada, con su servicio corriendo en el equipo. Aquí puedes ver la demo o cargar registros a mano.`; }
     bd.className = "modo-banda " + cls;
     bd.innerHTML = html;
@@ -4491,6 +4516,9 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
     { t: "Sin servidores, sin licencias, sin sacar datos", vivo: true, go: () => irTab("evidencias"), sel: () => $(".zona"),
       x: "SAURON corre en un equipo de la red, lee todo en solo lectura y no saca datos fuera. Siguiente paso: dejar el servicio en un servidor 24/7 y conectar el syslog del FortiGate para ver el 100 % del tráfico. Siguiente paso: cargar registros reales de la red, ajustar los umbrales a lo normal en la empresa y usarlo en cada revisión de incidentes." },
   ];
+  if (BETA) TOUR.splice(0, TOUR.length, ...TOUR.filter((p) => !p.vivo), {
+    t: "Fin de la demostración", go: () => elegirInc(0), sel: () => $(".det-cab") || $("#t-incidentes"),
+    x: "Todo lo que viste fue un ataque simulado con datos ficticios. En la operación real, SAURON OFICIAL hace lo mismo en vivo con los registros del firewall, de los controladores de dominio, de los servidores Linux, del antivirus y de Microsoft 365, más la postura del Active Directory y las alertas del CSIRT Nacional: en solo lectura y sin sacar datos de la red." });
   let tourI = -1;
   function reaplicarFoco() {
     const p = TOUR[tourI];
@@ -4634,6 +4662,21 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
     // atajos por URL: #demo&tab=incidentes&inc=1&paso=5 · #vivo&tab=postura&privado
     const p = new URLSearchParams(location.hash.slice(1));
     if (p.has("privado")) { priv.activo = true; $("#bPriv").classList.add("on"); }
+    // identidad de la edición
+    $("#edBadge").textContent = OFICIAL ? `OFICIAL · ${VERSION_APP.replace(/\.0$/, "")}` : BETA ? "BETA · DEMOSTRACIÓN" : "DESARROLLO";
+    $("#edSub").textContent = OFICIAL ? "Centro de Operaciones de Seguridad" : BETA ? "Edición de demostración · datos ficticios" : "Centro de operaciones de seguridad";
+    if (OFICIAL) { const bc = $("#bCargar"); bc.textContent = "⤓ Analizar archivos"; bc.classList.remove("pri"); bc.title = "Analiza registros exportados a mano (se suman a los datos en vivo, avisando en la franja)"; }
+    if (BETA) $("#bVivo").style.display = "none"; // pintarVivo reescribe sus clases
+    if (BETA) { $("#bDemo").textContent = "↺ Reiniciar demo"; $("#bDemo").title = "Vuelve a cargar el ataque simulado desde cero"; }
+    if (BETA) { // la beta nunca toca la red real: carga el ataque simulado y, si se pidió, la presentación
+      pintarModo();
+      cargarDemo().then(() => {
+        if (p.has("presentacion")) tourIniciar(Math.max(0, Number(p.get("paso") || 1) - 1));
+        else { irTab(p.get("tab") || "incidentes"); if (p.get("inc")) { const i = est.incidentes[Number(p.get("inc")) - 1]; if (i) { est.sel = i.id; renderIncidentes(); } } }
+      });
+      return;
+    }
+    if (OFICIAL) { p.delete("demo"); p.delete("presentacion"); }
     const conexion = V.vivo.conectar(cfgUsuario);
     conexion.then((ok) => {
       if (ok && !p.has("demo") && !p.has("presentacion")) { iniciarVivo(false); irTab(p.get("tab") || "vivo"); }

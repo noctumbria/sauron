@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <!--CSP-->
+<!--EDICION-->
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SAURON · Centro de operaciones de seguridad</title>
 <meta name="description" content="SAURON convierte miles de líneas de registros (firewall, dominio, Microsoft 365, antivirus, Linux) en incidentes con su historia de ataque. Corre en el navegador, sin red.">
@@ -21,26 +22,26 @@
       <path d="M1.5 16 C7.5 6.5, 24.5 6.5, 30.5 16 C24.5 25.5, 7.5 25.5, 1.5 16 Z" fill="none" stroke="url(#lg)" stroke-width="1.8"/>
       <circle cx="16" cy="16" r="6.4" fill="url(#ir)"/><ellipse cx="16" cy="16" rx="1.35" ry="5.6" fill="#0d0809"/>
     </svg>
-    <div><b>SAURON</b><br><span>Centro de operaciones de seguridad</span></div>
+    <div><b>SAURON</b> <span class="ed-badge" id="edBadge"></span><br><span id="edSub">Centro de operaciones de seguridad</span></div>
   </div>
-  <button class="vivo-chip" id="bVivo" title="Estado de la conexión en tiempo real"><i></i><span id="vivoTxt">Sin servicio</span></button>
+  <button class="vivo-chip solo-oficial" id="bVivo" title="Estado de la conexión en tiempo real"><i></i><span id="vivoTxt">Sin servicio</span></button>
   <span class="sello" id="sello" title="La página no puede conectarse a internet (solo al puente local de VirusTotal en 127.0.0.1, si lo activas) y nunca modifica los archivos que lees."><i></i><span id="selloTxt">Sin conexión · evidencia intacta</span></span>
   <button class="vt-chip" id="bVT" title="Inteligencia de VirusTotal"><i></i><span id="vtTxt">VirusTotal apagado</span></button>
   <div class="esp"></div>
   <input type="file" id="archivo" multiple hidden>
   <button class="btn pri" id="bCargar">＋ Cargar evidencia</button>
-  <button class="btn acento" id="bPresentar" title="Recorrido guiado con el escenario de demostración y, si el servicio está conectado, la red en vivo">◉ Presentación guiada</button>
-  <button class="btn" id="bDemo" title="Carga un ataque SIMULADO con datos ficticios (no son datos de tu red)">▶ Demo</button>
+  <button class="btn acento solo-beta" id="bPresentar" title="Recorrido guiado con el escenario de demostración y, si el servicio está conectado, la red en vivo">◉ Presentación guiada</button>
+  <button class="btn solo-beta" id="bDemo" title="Carga un ataque SIMULADO con datos ficticios (no son datos de tu red)">▶ Demo</button>
   <button class="btn" id="bPriv" title="Oculta nombres de cuentas y correos para proyectar en pantalla">◐ Privacidad</button>
   <button class="btn" id="bAjustes">⚙ Ajustes</button>
 </header>
 <nav class="tabs" id="tabs">
-  <button data-tab="vivo">En vivo</button>
+  <button data-tab="vivo" class="solo-oficial">En vivo</button>
   <button data-tab="evidencias" class="on">Evidencias <span class="n" id="nArch">0</span></button>
-  <button data-tab="flujo">Mapa de agentes</button>
+  <button data-tab="flujo" class="solo-beta">Mapa de agentes</button>
   <button data-tab="incidentes">Incidentes <span class="n" id="nInc">0</span></button>
-  <button data-tab="postura">Postura <span class="n" id="nPos">–</span></button>
-  <button data-tab="anci" title="Alertas de vulnerabilidades del CSIRT Nacional (ANCI), cruzadas con lo que tenemos">Alertas ANCI <span class="n" id="nAnci">–</span></button>
+  <button data-tab="postura" class="solo-oficial">Postura <span class="n" id="nPos">–</span></button>
+  <button data-tab="anci" class="solo-oficial" title="Alertas de vulnerabilidades del CSIRT Nacional (ANCI), cruzadas con lo que tenemos">Alertas ANCI <span class="n" id="nAnci">–</span></button>
   <button data-tab="vt">VirusTotal <span class="n" id="nVT">0</span></button>
   <button data-tab="eventos">Eventos <span class="n" id="nEv">0</span></button>
   <div class="buscador" role="search">

@@ -1,6 +1,19 @@
-# SAURON — Centro de operaciones de seguridad
+# SAURON — Centro de Operaciones de Seguridad · versión 1.0
 
-**Consola en línea (modo análisis y demostración):** https://noctumbria.github.io/sauron/ · **Presentación guiada:** https://noctumbria.github.io/sauron/#presentacion
+**SAURON BETA en línea (demostración con datos ficticios):** https://noctumbria.github.io/sauron/ · **Presentación guiada:** https://noctumbria.github.io/sauron/#presentacion
+
+## Dos ediciones
+
+| | **SAURON OFICIAL 1.0** | **SAURON BETA** |
+|---|---|---|
+| Para qué | Operar: vigilar la red real | Demostrar y capacitar |
+| Datos | Solo reales, en vivo, desde el servicio colector | Un ataque simulado con datos ficticios |
+| Conexión a la red | Sí, en solo lectura | Ninguna |
+| Presentación guiada y demo | No | Sí (16 pasos) |
+| Se reconoce por | Insignia roja «OFICIAL · 1.0», franja verde «DATOS REALES EN VIVO» | Borde e ícono ámbar, insignia «BETA · DEMOSTRACIÓN» |
+| Dónde | Acceso directo «SAURON OFICIAL» (`http://127.0.0.1:8765/`) | Acceso directo «SAURON BETA» (`http://127.0.0.1:8765/beta`) y GitHub Pages |
+
+Las dos salen del mismo código (`dev.html` + `js/` + `css/`): `herramientas/construir.py` arma `oficial.html` e `index.html` (beta). La oficial no incluye el escenario ficticio; el compilador lo verifica.
 
 SAURON vigila la red en **tiempo real y en solo lectura**: junta lo que registran el firewall, los controladores de dominio, Active Directory, los servidores Linux, el antivirus y Entra ID. Pasa cada evento por **10 agentes de detección**, correlaciona los hallazgos en **incidentes con su historia de ataque** (puntaje explicado, paciente cero, técnicas MITRE ATT&CK) y mide la **postura de seguridad** del directorio y la nube.
 
@@ -25,7 +38,7 @@ Es la misma arquitectura de los SOC comerciales: **un colector instalado** cerca
 3. Ejecuta `powershell -ExecutionPolicy Bypass -File herramientas\instalar_sauron.ps1`. El instalador:
    - instala `pywinrm` si falta;
    - registra una tarea que inicia el colector al iniciar sesión y lo reinicia si se cae;
-   - crea el acceso directo **SAURON** en el menú Inicio y en el escritorio, que abre la consola como aplicación.
+   - crea los accesos directos **SAURON OFICIAL** y **SAURON BETA** en el menú Inicio y en el escritorio, que abren cada edición como aplicación.
 
    Para quitarlo: `instalar_sauron.ps1 -Desinstalar`.
 4. Para probar cada fuente una vez: `python herramientas\sauron_servicio.py --probar`.
@@ -97,3 +110,8 @@ python herramientas/sauron_servicio.py --probar
 - Sin Entra ID P1, Graph no entrega los inicios de sesión de la nube.
 - Las detecciones orientan la investigación: confirma cada hallazgo contra la evidencia original.
 - Para un SOC 24/7, el colector debe correr en un servidor siempre encendido y no en un notebook.
+
+## Versiones
+
+- **1.0.0 (15-12-2026):** primera versión oficial. Separa la edición OFICIAL (datos reales) de la BETA (demostración). Incluye el monitoreo en vivo de 7 fuentes, la postura, las alertas del CSIRT Nacional cruzadas con el inventario y el catálogo KEV, el buscador, las fichas de entidades y la identificación de equipos por IP.
+- Antes de la 1.0 hubo versiones de desarrollo: VIGÍA 1.x (analizador de archivos) y SAURON 2.0 a 2.3 (servicio en tiempo real, Active Directory, grafo interactivo, buscador y ANCI).

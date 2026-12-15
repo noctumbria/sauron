@@ -488,3 +488,13 @@ nav.tabs button.on { border-bottom-color: var(--accent); }
 .modo-banda.archivos i { background: #8fb3e0; }
 .modo-banda.caido { background: #2a0c10; color: #ffb3bb; }
 .modo-banda.caido i { background: var(--s4); }
+
+/* ---------- ediciones: OFICIAL (datos reales) y BETA (demostración) ---------- */
+.ed-oficial .solo-beta, .ed-beta .solo-oficial { display: none !important; }
+.ed-badge { display: inline-block; vertical-align: 3px; margin-left: 8px; padding: 2px 7px; border-radius: 5px; font: 600 10.5px/1.3 var(--sans);
+  letter-spacing: .08em; text-transform: uppercase; border: 1px solid var(--line2); color: var(--muted); }
+.ed-badge:empty { display: none; }
+.ed-oficial .ed-badge { color: #ffd9dc; border-color: #9d1d2b; background: linear-gradient(180deg, #5a0f18, #3a0a10); }
+.ed-beta .ed-badge { color: #2a1d07; border-color: #e0a020; background: linear-gradient(180deg, #ffcf6b, #e8a92e); }
+.ed-beta header.top { border-top: 3px solid #e8a92e; }
+.ed-beta .marca svg path { stroke: #ffcf6b; }

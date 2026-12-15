@@ -42,7 +42,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from xml.etree import ElementTree as ET
 
-VERSION = "2.3"
+VERSION = "1.0.0"
 CASA = os.path.join(os.path.expanduser("~"), ".sauron")
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ORIGENES_BASE = ["https://noctumbria.github.io", "null", "http://127.0.0.1", "http://localhost"]
@@ -1720,8 +1720,12 @@ class Servicio:
 
 
 def crear_manejador(srv, origenes):
-    estaticos = {"/": ("index.html", "text/html; charset=utf-8"), "/index.html": ("index.html", "text/html; charset=utf-8"),
-                 "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"), "/sw.js": ("sw.js", "text/javascript; charset=utf-8"),
+    # «/» es SAURON OFICIAL (datos reales); «/beta» es la edición de demostración (no se conecta a nada)
+    estaticos = {"/": ("oficial.html", "text/html; charset=utf-8"), "/oficial.html": ("oficial.html", "text/html; charset=utf-8"),
+                 "/beta": ("index.html", "text/html; charset=utf-8"), "/beta.html": ("index.html", "text/html; charset=utf-8"),
+                 "/index.html": ("index.html", "text/html; charset=utf-8"),
+                 "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
+                 "/manifest-beta.webmanifest": ("manifest-beta.webmanifest", "application/manifest+json"), "/sw.js": ("sw.js", "text/javascript; charset=utf-8"),
                  "/icono-192.png": ("img/icono-192.png", "image/png"), "/icono-512.png": ("img/icono-512.png", "image/png"),
                  "/icono.svg": ("img/icono.svg", "image/svg+xml")}
 
