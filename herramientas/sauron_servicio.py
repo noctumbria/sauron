@@ -887,7 +887,9 @@ class Bitdefender(Fuente):
         self.srv.fichas["bitdefender"] = [{"nombre": e.get("name") or "", "fqdn": e.get("fqdn") or "", "ip": e.get("ip") or "", "macs": e.get("macs") or [],
                                             "so": e.get("operatingSystemVersion") or "", "protegido": bool(e.get("isManaged")), "etiqueta": e.get("label") or "",
                                             "tipo": {1: "equipo", 2: "máquina virtual", 3: "EC2", 4: "VM de Azure"}.get(e.get("machineType"), ""),
-                                            "politica": ((e.get("policy") or {}).get("name") or "") if isinstance(e.get("policy"), dict) else ""} for e in equipos]
+                                            "politica": ((e.get("policy") or {}).get("name") or "") if isinstance(e.get("policy"), dict) else "",
+                                            "aplicada": bool((e.get("policy") or {}).get("applied")) if isinstance(e.get("policy"), dict) else None,
+                                            "visto": e.get("firstSeen") or "", "ip_publica": e.get("publicIp") or ""} for e in equipos]
         self.srv.fichas["bitdefender_leido"] = ahora()
         self.srv.fichas.pop("_nombres", None)
         sin = [e for e in equipos if not e.get("isManaged")]

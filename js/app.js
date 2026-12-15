@@ -791,12 +791,16 @@
         <dt>Creada</dt><dd>${fSeg(en.creado)}</dd>
         <dt>Roles</dt><dd>${en.roles.length ? en.roles.map((r) => `<span class="chip s3">${esc(r)}</span>`).join(" ") : '<span class="ok">sin roles administrativos</span>'}</dd>
       </dl>`);
-    if ((j.bitdefender || []).length) out.push(`<div><b>Bitdefender GravityZone</b></div>${j.bitdefender.map((b) => `<dl>
+    const nBd = (j.bitdefender || []).length, conAgente = (j.bitdefender || []).filter((b) => b.protegido).length;
+    if (nBd) out.push(`<div><b>Bitdefender GravityZone</b>${nBd > 1 ? ` <span class="ojo">· ${nBd} registros con este nombre</span>` : ""}</div>
+      ${nBd > 1 && conAgente && conAgente < nBd ? `<div class="muted" style="font-size:12px">GravityZone tiene registros con y sin agente para este nombre: puede ser el mismo equipo visto por distintas tarjetas de red o dos equipos con el mismo nombre. Compara la MAC con la del equipo.</div>` : ""}
+      ${j.bitdefender.map((b) => `<dl>
         <dt>Equipo</dt><dd class="mono">${esc(b.nombre)}${b.fqdn && b.fqdn !== b.nombre ? `<br>${esc(b.fqdn)}` : ""}</dd>
-        <dt>Agente</dt><dd>${sino(b.protegido, "Instalado y administrado", "Sin agente: no está protegido")}</dd>
-        ${b.ip ? `<dt>IP</dt><dd class="mono">${esc(b.ip)}</dd>` : ""}
+        <dt>Agente</dt><dd>${b.protegido ? sino(true, "Instalado y administrado", "") : `<span class="mal">Sin agente: no está protegido</span><br><span class="muted" style="font-size:11.5px">GravityZone lo vio en la red (registro «no administrado»), pero no tiene el agente instalado ni le reporta.</span>`}</dd>
+        ${b.visto ? `<dt>Visto desde</dt><dd>${fSeg(b.visto)}${haceDias(b.visto)}</dd>` : ""}
+        ${b.ip ? `<dt>IP</dt><dd class="mono">${esc(b.ip)}${b.ip_publica ? ` <span class="muted">· pública ${esc(b.ip_publica)}</span>` : ""}</dd>` : ""}
         ${b.so ? `<dt>Sistema</dt><dd>${esc(b.so)}</dd>` : ""}
-        ${b.politica ? `<dt>Política</dt><dd>${esc(b.politica)}</dd>` : ""}
+        ${b.politica ? `<dt>Política</dt><dd>${esc(b.politica)}${b.aplicada === false ? ' <span class="ojo">· asignada pero no aplicada (no hay agente que la reciba)</span>' : ""}</dd>` : ""}
         ${b.tipo ? `<dt>Tipo</dt><dd>${esc(b.tipo)}</dd>` : ""}
         ${b.macs && b.macs.length ? `<dt>MAC</dt><dd class="mono">${b.macs.slice(0, 3).map(esc).join("<br>")}</dd>` : ""}
       </dl>`).join("")}`);
