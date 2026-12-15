@@ -324,7 +324,8 @@
           accion: /block|delet|quarant|clean/i.test(x.act || "") ? "bloqueo" : "detectado",
           nivel: isFinite(sev) ? (sev >= 9 ? 4 : sev >= 7 ? 3 : sev >= 4 ? 2 : 1) : 2, codigo: c[4] || "",
           detalle: `${nombre}${x.BitdefenderGZMalwareName ? " · " + x.BitdefenderGZMalwareName : ""}${x.filePath ? " · " + x.filePath : ""}${x.act ? " · acción: " + x.act : ""}`,
-          extra: { vendor, producto, archivo: x.filePath || x.fname || "", malware: x.BitdefenderGZMalwareName || "", accionFuente: x.act || "" } }));
+          extra: { vendor, producto, archivo: x.filePath || x.fname || "", malware: x.BitdefenderGZMalwareName || "", accionFuente: x.act || "",
+            hash: (x.fileHash || x.fileHashSha256 || x.BitdefenderGZFileHash || x.hash || "").toLowerCase() } }));
       });
       return out;
     },

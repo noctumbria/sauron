@@ -45,6 +45,7 @@
     diana: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10z M12 11a1 1 0 1 0 0 2 1 1 0 0 0 0-2z",
     escudo: "M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z M9 12l2 2 4-4",
     lapiz: "M4 20h4L19 9l-4-4L4 16z M14 6l4 4",
+    lupa: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14z M20 20l-4-4 M8 11h6",
   };
   function claveIcono(e, cfg) {
     if (e.t === "ip") return cfg && cfg.interno(e.v) ? "interna" : "externa";
@@ -211,7 +212,7 @@
       if (inc.p0 && n.k === inc.p0.k) el("circle", { r: R + 3, class: "halo" }, g0);
       el("circle", { r: R, class: "base", fill: "#0d1528", stroke: col }, g0);
       el("path", { d: ICONOS[claveIcono(n, cfg)], transform: "translate(-8.5,-8.5) scale(0.71)", fill: "none", stroke: col, "stroke-width": 2.1, "stroke-linecap": "round", "stroke-linejoin": "round" }, g0);
-      el("text", { class: "lb", y: R + 14 }, g0).textContent = corta(n.v, 24);
+      el("text", { class: "lb", y: R + 14 }, g0).textContent = n.t === "hash" ? n.v.slice(0, 10) + "…" : corta(n.v, 24);
       if (n.alias && n.alias.length) el("text", { class: "al", y: R + 27 }, g0).textContent = corta(n.alias.join(", "), 30);
       const badge = inc.p0 && n.k === inc.p0.k ? ["P0", css("--s4")] : inc.origen && n.k === inc.origen.k ? ["ORIGEN", "#c2551f"] : null;
       if (badge) {

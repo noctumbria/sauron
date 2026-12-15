@@ -281,3 +281,26 @@ body.en-tour main { padding-bottom: 190px; }
   .tour p { font-size: 13px; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* ---------------------------------------------------------------- VirusTotal */
+.vt-chip { display: inline-flex; align-items: center; gap: 7px; padding: 4px 11px; border-radius: 99px; font-size: 12px; cursor: pointer;
+  border: 1px solid var(--line2); background: var(--panel2); color: var(--muted); }
+.vt-chip i { width: 7px; height: 7px; border-radius: 50%; background: var(--dim); }
+.vt-chip.conectado { border-color: #2a5f8f; background: #10233a; color: #9cc8ff; } .vt-chip.conectado i { background: #4f8cff; box-shadow: 0 0 8px #4f8cff; }
+.vt-chip.simulado { border-color: #5a4a8f; background: #1c1838; color: #c9b8ff; } .vt-chip.simulado i { background: var(--usr); }
+.vt-chip.trabajando i { animation: late 1s ease-in-out infinite; }
+.vt-chip.sin-puente, .vt-chip.error { border-color: #7a6220; background: #2c2410; color: #ffd978; } .vt-chip.sin-puente i, .vt-chip.error i { background: var(--s2); }
+@keyframes late { 50% { opacity: .25; } }
+.sello.red { border-color: #2a5f8f; background: #10233a; color: #9cc8ff; } .sello.red i { background: #4f8cff; box-shadow: 0 0 8px #4f8cff; }
+.vtb { display: inline-block; font: 700 10.5px var(--mono); padding: 0 6px; border-radius: 6px; margin-left: 4px; vertical-align: 1px; }
+.vtb.mal { background: #4a1426; color: #ff9fb2; } .vtb.sosp { background: #3a2c0e; color: #ffd978; } .vtb.ok { background: #0f2e25; color: #8be8c4; }
+.vtbar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: #1d2846; min-width: 90px; }
+.vtbar i { display: block; }
+.vt-est { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; padding: 0 16px 14px; }
+.vt-est .txt { flex: 1; min-width: 260px; color: #c3cde3; }
+.caja-aviso { margin: 0 16px 16px; border: 1px solid #7a6220; background: #2c2410; color: #ffe7a6; border-radius: 10px; padding: 12px 14px; font-size: 13.5px; }
+.caja-aviso ol { margin: 6px 0 0; padding-left: 20px; } .caja-aviso code, .pasos-vt code { font-family: var(--mono); font-size: 12.5px; background: #0006; padding: 1px 5px; border-radius: 4px; }
+.pasos-vt { padding: 0 16px 16px; color: #c3cde3; } .pasos-vt ol { margin: 0; padding-left: 20px; } .pasos-vt li { margin: 6px 0; }
+.ajustes .grupo { grid-column: 1 / -1; border-top: 1px solid var(--line); padding-top: 12px; margin-top: 2px; color: var(--text); font-weight: 600; }
+.ajustes .chk { display: flex; gap: 8px; align-items: center; color: var(--text); font-size: 13.5px; }
+.ajustes .chk input { width: auto; }

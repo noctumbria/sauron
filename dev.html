@@ -20,11 +20,12 @@
     </svg>
     <div><b>VIGÍA</b><br><span>Correlador de registros SOC</span></div>
   </div>
-  <span class="sello" title="La página no puede conectarse a internet (política de seguridad del documento) y nunca modifica los archivos que lees."><i></i>Sin conexión · evidencia intacta</span>
+  <span class="sello" id="sello" title="La página no puede conectarse a internet (solo al puente local de VirusTotal en 127.0.0.1, si lo activas) y nunca modifica los archivos que lees."><i></i><span id="selloTxt">Sin conexión · evidencia intacta</span></span>
+  <button class="vt-chip" id="bVT" title="Inteligencia de VirusTotal"><i></i><span id="vtTxt">VirusTotal apagado</span></button>
   <div class="esp"></div>
   <input type="file" id="archivo" multiple hidden>
   <button class="btn pri" id="bCargar">＋ Cargar evidencia</button>
-  <button class="btn acento" id="bPresentar" title="Recorrido guiado de 15 pasos con el escenario de demostración">◉ Presentación guiada</button>
+  <button class="btn acento" id="bPresentar" title="Recorrido guiado de 16 pasos con el escenario de demostración">◉ Presentación guiada</button>
   <button class="btn" id="bDemo">▶ Demo</button>
   <button class="btn" id="bLimpiar" title="Quita los archivos cargados">Limpiar</button>
   <button class="btn" id="bAjustes">⚙ Ajustes</button>
@@ -33,12 +34,14 @@
   <button data-tab="evidencias" class="on">Evidencias <span class="n" id="nArch">0</span></button>
   <button data-tab="flujo">Mapa de agentes</button>
   <button data-tab="incidentes">Incidentes <span class="n" id="nInc">0</span></button>
+  <button data-tab="vt">VirusTotal <span class="n" id="nVT">0</span></button>
   <button data-tab="eventos">Eventos <span class="n" id="nEv">0</span></button>
 </nav>
 <main>
   <section id="t-evidencias"></section>
   <section id="t-flujo" class="oculto"></section>
   <section id="t-incidentes" class="oculto"></section>
+  <section id="t-vt" class="oculto"></section>
   <section id="t-eventos" class="oculto"></section>
 </main>
 
@@ -64,6 +67,7 @@
 <script src="js/detectores.js"></script>
 <script src="js/correlacion.js"></script>
 <script src="js/vistas.js"></script>
+<script src="js/virustotal.js"></script>
 <script src="js/escenario-demo.js"></script>
 <script src="js/app.js"></script>
 </body>

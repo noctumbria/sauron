@@ -40,6 +40,7 @@
     escaneoPuertos: 15, escaneoHosts: 20, lateralEquipos: 3, exfilMB: 200, beaconMin: 8,
     ventanaCorrelacionH: 6,
     ioc: "", reglas: "", confiables: "", noEnlazar: "", dominiosPropios: "",
+    vtActivo: false, vtPuente: "http://127.0.0.1:8765", vtTTLh: 24, vtMax: 60, vtUmbral: 3,
   };
 
   function prepararCfg(cfg) {
@@ -572,7 +573,82 @@
     },
   };
 
-  const DETECTORES = [credenciales, accesos, reconocimiento, privilegios, lateral, exfiltracion, inteligencia, fuentes, propias];
+  // =================================================================== D10 VirusTotal
+  /** Indicadores externos de un evento: [[tipo, valor, rol]] (IP pública, dominio, hash). */
+  function indicadoresEvento(e, c) {
+    const out = [];
+    const ext = (ip) => ip && V.esIPv4(ip) && !(c && c.interno(ip));
+    if (ext(e.srcip)) out.push(["ip", e.srcip, "origen"]);
+    if (ext(e.dstip)) out.push(["ip", e.dstip, "objetivo"]);
+    if (e.dominio && e.dominio.includes(".")) out.push(["dominio", e.dominio.toLowerCase(), "objetivo"]);
+    const r = e.extra && e.extra.reenvio;
+    if (r && r.includes("@")) out.push(["dominio", r.split("@").pop().toLowerCase(), "objetivo"]);
+    if (e.extra && e.extra.hash && /^[a-f0-9]{32,64}$/i.test(e.extra.hash)) out.push(["hash", e.extra.hash.toLowerCase(), "rel"]);
+    return out;
+  }
+  function resumenVT(r) {
+    const p = [];
+    if (r.etiqueta_amenaza) p.push(`Clasificación: ${r.etiqueta_amenaza}.`);
+    if (r.nombre) p.push(`Archivo conocido como «${r.nombre}»${r.tipo_archivo ? ` (${r.tipo_archivo})` : ""}.`);
+    if (r.red) p.push(`Red: ${r.red}${r.pais ? ` (${r.pais})` : ""}.`);
+    if (r.categorias && r.categorias.length) p.push(`Categorías: ${r.categorias.join(", ")}.`);
+    if (r.motores && r.motores.length) p.push(`Motores: ${r.motores.slice(0, 3).join(" · ")}${r.motores.length > 3 ? "…" : ""}.`);
+    if (r.sospechoso) p.push(`${r.sospechoso} más lo consideran sospechoso.`);
+    return p.join(" ");
+  }
+  const virustotal = {
+    id: "virustotal", nombre: "Reputación en VirusTotal", icono: "lupa",
+    descripcion: "IP, dominios y archivos que VirusTotal marca como maliciosos, consultados en forma continua.",
+    run(E, c) {
+      const out = [];
+      const R = c.vtResultados;
+      if (!R || !R.size) return out;
+      const grave = (r) => r && !r.error && r.encontrado !== false && (r.malicioso >= 1 || r.sospechoso >= 3);
+      const sevDe = (r) => (r.malicioso >= 10 ? 4 : r.malicioso >= c.vtUmbral ? 3 : 2);
+      const calif = (r) => (r.malicioso >= c.vtUmbral ? "malicioso" : "sospechoso");
+      const nota = (r) => (r.simulado ? " Resultado simulado para la demostración." : "");
+      const hits = [];
+      for (const e of E) for (const [t, v, rol] of indicadoresEvento(e, c)) {
+        const k = t + ":" + v;
+        // la contraparte interna es el otro extremo (para un dominio: el equipo que preguntó, no el servidor DNS)
+        const otro = rol === "origen" ? e.dstip : e.srcip;
+        if (grave(R.get(k))) hits.push({ ts: e.ts, k, t, v, rol, e, otro: otro && c.interno(otro) ? otro : "" });
+      }
+      for (const g of rafagas(hits, (h) => h.k, 6 * 3600e3)) {
+        const h0 = g.ev[0], r = R.get(g.k), evs = g.ev.map((h) => h.e);
+        const internos = uniq(g.ev.map((h) => h.otro));
+        const otroRol = h0.rol === "origen" ? "objetivo" : "origen";
+        // Saliente hacia algo malicioso = comando y control; entrante = contexto del atacante, sin etapa propia
+        const tac = h0.t === "hash" ? ["TA0002", ""] : h0.rol === "origen" ? ["", ""] : ["TA0011", "T1071"];
+        out.push(det({
+          detector: this.id, eventos: evs, tactica: tac[0], tecnica: tac[1], sev: sevDe(r),
+          titulo: `VirusTotal: ${h0.t === "hash" ? `archivo ${r.nombre ? "«" + r.nombre + "» " : ""}(${h0.v.slice(0, 12)}…)` : h0.v} es ${calif(r)} (${r.malicioso}/${r.total} motores)`,
+          resumen: `${evs.length} evento(s) ${h0.rol === "origen" ? "con origen en" : "hacia"} este indicador${internos.length ? `, involucrando a ${lista(internos, 4)}` : ""}. ${resumenVT(r)}${nota(r)}`,
+          entidades: [{ t: h0.t, v: h0.v, rol: h0.rol === "origen" ? "origen" : "objetivo" }, ...internos.slice(0, 6).map((ip) => ({ t: "ip", v: ip, rol: otroRol })),
+            ...uniq(evs.map((e) => e.usuario)).slice(0, 4).map((u) => ({ t: "usuario", v: u, rol: "rel" }))],
+        }));
+      }
+      const sintetico = (ts, archivo, raw, host) => ({ ts, fuente: "VirusTotal", archivo, linea: 0, raw, tipo: "archivo", accion: "info", host: host || "", srcHost: "", usuario: "", actor: "", srcip: "", dstip: "", dport: "", pais: "", bytesOut: 0, dominio: "", nivel: 0, codigo: "", detalle: raw, extra: {} });
+      for (const a of c.vtArchivos || []) {
+        const r = R.get("hash:" + a.sha256);
+        if (!grave(r)) continue;
+        out.push(det({ detector: this.id, eventos: [sintetico(a.ts, a.nombre, `SHA-256 ${a.sha256} · ${a.nombre}`)], tactica: "TA0002", tecnica: "", sev: sevDe(r),
+          titulo: `Archivo ${calif(r)} en la evidencia: ${a.nombre} (${r.malicioso}/${r.total})`, resumen: resumenVT(r) + nota(r),
+          entidades: [{ t: "hash", v: a.sha256, rol: "objetivo" }] }));
+      }
+      for (const w of c.vtVigilancia || []) {
+        const r = w.resultado;
+        if (!grave(r)) continue;
+        const host = V.normHost(w.equipo);
+        out.push(det({ detector: this.id, eventos: [sintetico(w.detectado * 1000, w.ruta, `SHA-256 ${w.sha256} · ${w.ruta}`, host)], tactica: "TA0002", tecnica: "", sev: sevDe(r),
+          titulo: `Archivo ${calif(r)} en carpeta vigilada: ${w.nombre} (${r.malicioso}/${r.total})`, resumen: `Apareció en ${w.ruta}. ${resumenVT(r)}`,
+          entidades: [{ t: "hash", v: w.sha256, rol: "objetivo" }, { t: "host", v: host, rol: "rel" }] }));
+      }
+      return out;
+    },
+  };
+
+  const DETECTORES = [credenciales, accesos, reconocimiento, privilegios, lateral, exfiltracion, inteligencia, fuentes, virustotal, propias];
 
   /** Corre todos los detectores. Descarta lo que involucra entidades confiables. */
   function detectar(eventos, cfgCruda) {
@@ -596,5 +672,5 @@
     return { detecciones: res, porDetector, cfg: c };
   }
 
-  Object.assign(V, { TACTICAS, TECNICAS, SEV, CFG_BASE, DETECTORES, detectar, compilarReglas, prepararCfg });
+  Object.assign(V, { TACTICAS, TECNICAS, SEV, CFG_BASE, DETECTORES, detectar, compilarReglas, prepararCfg, indicadoresEvento });
 })(typeof window !== "undefined" ? window : globalThis);

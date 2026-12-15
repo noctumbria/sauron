@@ -101,7 +101,8 @@
       if (!p0) { p0 = Object.values(ents).filter((e) => e.interno).sort((a, b) => a.primera - b.primera)[0] || null; if (p0) p0motivo = "Primera entidad interna que aparece en el incidente."; }
       // origen externo
       const origen = Object.values(ents).filter((e) => e.roles.has("origen") && e.t === "ip" && !c.interno(e.v)).sort((a, b) => a.primera - b.primera)[0] || null;
-      const top = [...dets].sort((a, b) => b.sev - a.sev || a.ts - b.ts)[0];
+      const propias = dets.filter((d) => d.detector !== "virustotal"); // el título lo da lo observado, no la reputación
+      const top = [...(propias.length ? propias : dets)].sort((a, b) => b.sev - a.sev || a.ts - b.ts)[0];
       const titulo = tacticas.length >= 3
         ? `${p0 ? `Compromiso de ${p0.v}` : "Cadena de ataque"}: ${(tacticas.length > 4 ? [tacticas[0], tacticas[1], null, tacticas[tacticas.length - 1]] : tacticas).map((t) => (t ? V.TACTICAS[t].n : "…")).join(" → ")}`
         : top.titulo;

@@ -300,12 +300,14 @@ M3.append((d, {"CreationDate": d.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:
 M3.sort(key=lambda x: x[0])
 
 # ------------------------------------------------------ Bitdefender (CEF)
+import hashlib as _h
+HASH_WINUPD = _h.sha256(b"vigia-demo-winupd.exe").hexdigest()
 BD = []
 d = t("03:24:50")
 BD.append(f"<134>{d:%b} {d.day:>2} {d:%H:%M:%S} gz-demo CEF:0|Bitdefender|GravityZone|7.9|35|FILE_INFECTED|9|"
           f"BitdefenderGZModule=av dvchost=SRV-ARCHIVOS dvc=10.10.0.50 "
           f"filePath=C:\\\\Windows\\\\Temp\\\\winupd.exe act=ignored suser=svc_backup "
-          f"rt={int(d.timestamp() * 1000)} BitdefenderGZMalwareName=Gen:Variant.Demo.Agent.1")
+          f"fileHash={HASH_WINUPD} rt={int(d.timestamp() * 1000)} BitdefenderGZMalwareName=Gen:Variant.Demo.Agent.1")
 for k in range(3):
     d = t("10:20:00") + timedelta(minutes=k * 17)
     BD.append(f"<134>{d:%b} {d.day:>2} {d:%H:%M:%S} gz-demo CEF:0|Bitdefender|GravityZone|7.9|35|FILE_INFECTED|5|"
@@ -345,8 +347,34 @@ for nombre, contenido in ARCHIVOS.items():
     with open(os.path.join(MUESTRAS, nombre), "w", encoding="utf-8", newline="\n") as fh:
         fh.write(contenido)
 
+# Resultados SIMULADOS de VirusTotal para la demostración (las IPs de documentación no existen en VT).
+def vt(tipo, valor, mal, sosp, total, **extra):
+    gui = {"ip": "ip-address", "dominio": "domain", "hash": "file"}[tipo]
+    r = {"tipo": tipo, "valor": valor, "encontrado": True, "malicioso": mal, "sospechoso": sosp,
+         "inofensivo": max(0, total - mal - sosp - 20), "sin_deteccion": 20, "total": total,
+         "reputacion": -mal * 4, "etiquetas": extra.pop("etiquetas", []), "motores": extra.pop("motores", []),
+         "enlace": f"https://www.virustotal.com/gui/{gui}/{valor}"}
+    r.update(extra)
+    return r
+
+
+MOT = ["Kaspersky: malware", "ESET: suspicious", "Fortinet: malware", "BitDefender: malicious", "Sophos: malware", "CrowdStrike: malicious"]
+VT = {
+    "ip:198.51.100.23": vt("ip", "198.51.100.23", 14, 2, 94, red="DEMO-HOSTING-AS", pais="NL", etiquetas=["c2"], motores=MOT),
+    "dominio:update-cdn-sync.net": vt("dominio", "update-cdn-sync.net", 11, 3, 93, categorias=["malware", "command and control"], motores=MOT[:5]),
+    "ip:203.0.113.77": vt("ip", "203.0.113.77", 6, 1, 94, red="DEMO-VPS-AS", pais="RO", etiquetas=["brute-force"], motores=MOT[:4]),
+    "ip:192.0.2.150": vt("ip", "192.0.2.150", 3, 2, 94, red="DEMO-PROXY-AS", pais="US", etiquetas=["proxy"], motores=MOT[:3]),
+    "ip:198.51.100.200": vt("ip", "198.51.100.200", 4, 0, 94, red="DEMO-SCAN-AS", pais="DE", etiquetas=["scanner"], motores=MOT[:4]),
+    f"hash:{HASH_WINUPD}": vt("hash", HASH_WINUPD, 52, 1, 72, nombre="winupd.exe", tipo_archivo="Win32 EXE",
+                              etiqueta_amenaza="trojan.demo/agent", motores=MOT),
+    "dominio:example.net": vt("dominio", "example.net", 0, 0, 93, categorias=["dominio de ejemplo"]),
+    "ip:13.107.42.14": vt("ip", "13.107.42.14", 0, 0, 94, red="MICROSOFT-CORP", pais="US"),
+    "ip:142.250.0.100": vt("ip", "142.250.0.100", 0, 0, 94, red="GOOGLE", pais="US"),
+    "ip:52.96.0.20": vt("ip", "52.96.0.20", 0, 0, 94, red="MICROSOFT-CORP", pais="US"),
+}
+
 demo = {"archivos": [{"nombre": n, "contenido": c} for n, c in ARCHIVOS.items() if not n.startswith("ioc")],
-        "ioc": IOC}
+        "ioc": IOC, "vt": VT}
 with open(os.path.join(RAIZ, "js", "escenario-demo.js"), "w", encoding="utf-8", newline="\n") as fh:
     fh.write("// Generado por herramientas/generar_escenario.py — datos ficticios\n")
     fh.write("window.VIGIA_DEMO = " + json.dumps(demo, ensure_ascii=False) + ";\n")

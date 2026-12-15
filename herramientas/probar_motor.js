@@ -10,7 +10,7 @@ for (const f of ["nucleo", "parsers", "detectores", "correlacion"]) {
 }
 const V = globalThis.VIGIA;
 
-const args = process.argv.slice(2);
+const args = process.argv.slice(2).filter((a) => !a.startsWith("--"));
 const archivos = args.length ? args : fs.readdirSync(path.join(RAIZ, "muestras")).map((f) => path.join(RAIZ, "muestras", f));
 let eventos = [];
 let ioc = "";
@@ -27,7 +27,13 @@ for (const ruta of archivos) {
 const enr = V.enriquecer(eventos);
 console.log("IP->equipo:", enr.ipHost);
 const t0 = Date.now();
-const { detecciones, porDetector, cfg } = V.detectar(eventos, { ioc });
+// Resultados simulados de VirusTotal del escenario (con --sin-vt se omiten)
+let vtResultados = new Map();
+if (!process.argv.includes("--sin-vt")) {
+  const demo = fs.readFileSync(path.join(RAIZ, "js", "escenario-demo.js"), "utf8");
+  vtResultados = new Map(Object.entries(JSON.parse(demo.slice(demo.indexOf("=") + 1).trim().replace(/;$/, "")).vt));
+}
+const { detecciones, porDetector, cfg } = V.detectar(eventos, { ioc, vtResultados });
 const incs = V.correlacionar(detecciones, { cfg, ipHost: enr.ipHost });
 console.log(`\n${eventos.length} eventos -> ${detecciones.length} detecciones -> ${incs.length} incidentes en ${Date.now() - t0} ms`);
 console.log("Por detector:", porDetector);
