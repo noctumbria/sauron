@@ -252,7 +252,7 @@ class Fuente(threading.Thread):
         self.cada = float(cfg.get("cada_s", 30))
         self.estado = {"id": fid, "nombre": self.nombre, "estado": "iniciando", "ultimo": None, "ultimo_ok": None,
                        "error": "", "total": 0, "detalle": "", "por_min": 0}
-        self.marcas = collections.deque(maxlen=5000)
+        self.marcas = collections.deque(maxlen=5000)  # (momento, cuántos registros entraron)
         self.detener = threading.Event()
 
     def preparar(self):
@@ -264,9 +264,8 @@ class Fuente(threading.Thread):
 
     def emitir(self, formato, datos):
         n = self.srv.flujo.agregar(self.fid, formato, datos)
-        t = ahora()
-        for _ in range(min(n, 2000)):
-            self.marcas.append(t)
+        if n:
+            self.marcas.append((ahora(), n))
         self.estado["total"] += n
         return n
 
@@ -289,7 +288,7 @@ class Fuente(threading.Thread):
                 espera = espera_error
                 espera_error = min(espera_error * 2, 600)
             t = ahora()
-            self.estado["por_min"] = round(sum(1 for m in self.marcas if t - m < 300) / 5, 1)
+            self.estado["por_min"] = round(sum(n for m, n in self.marcas if t - m < 300) / 5, 1)
             self.detener.wait(espera)
 
 
