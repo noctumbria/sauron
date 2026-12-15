@@ -59,6 +59,8 @@ También puedes usar `SAURON.cmd`: levanta el colector, si no está corriendo, y
   - dominios maliciosos y evasión del filtro web.
 - **Indicadores de compromiso, reputación en VirusTotal, alertas de las fuentes y reglas propias.**
 
+**Investigación en el grafo:** un clic en cualquier nodo abre su ficha completa: qué detecciones lo tocan, con quién se relacionó, su actividad en toda la ventana, la evidencia, otros incidentes donde aparece y, con el servicio en vivo, su ficha del AD (estado, último inicio, contraseña, grupos privilegiados), Entra ID (roles) y Bitdefender (agente, política). Un clic en una flecha muestra qué pasó entre esas dos entidades.
+
 La **postura** revisa cuentas inactivas, claves que no vencen, kerberoasting, AS-REP roasting, exceso de administradores, la edad de la clave de krbtgt, la política de contraseñas, los sistemas sin soporte, los equipos sin antivirus y los administradores globales e invitados de Entra ID. La nota va de 0 a 100 y cada hallazgo trae qué hacer.
 
 ## Seguridad y privacidad
@@ -67,7 +69,7 @@ La **postura** revisa cuentas inactivas, claves que no vencen, kerberoasting, AS
 - **Credenciales:** se resuelven al arrancar desde la bóveda, una variable de entorno o el `.env`, viven solo en memoria y no se registran.
 - **Alcance del colector:** escucha únicamente en `127.0.0.1` y valida origen y host, para evitar DNS rebinding.
 - **Política de la consola:** solo puede hablar con el colector local.
-- **Datos:** los registros quedan en el equipo, en memoria y en `%USERPROFILE%\.sauron\estado`. Nada se sube a internet.
+- **Datos:** los registros quedan en el equipo, en memoria y en `%USERPROFILE%\.sauron\estado` (la ventana se guarda comprimida cada 2 minutos y se recupera al reiniciar). Nada se sube a internet.
 - **Privacidad al proyectar:** el botón **◐ Privacidad** oculta los nombres de cuentas y correos.
 - **Repositorio:** no contiene configuración ni datos de ninguna organización. La configuración real vive en `%USERPROFILE%\.sauron`.
 

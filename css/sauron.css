@@ -140,10 +140,16 @@ select.sel { background: var(--panel2); border: 1px solid var(--line2); border-r
 .lienzo { position: relative; min-height: 470px; border-right: 1px solid var(--line);
   background: radial-gradient(circle at 1px 1px, #2a1a1d 1px, transparent 1.2px) 0 0 / 22px 22px, var(--bg2); }
 #grafo { width: 100%; height: 470px; display: block; }
-#grafo .arista { fill: none; stroke-width: 1.8; opacity: .75; transition: opacity .35s; }
+#grafo .arista { fill: none; stroke-width: 1.8; opacity: .75; transition: opacity .35s; pointer-events: none; }
 #grafo .arista.actual { stroke-width: 3; opacity: 1; stroke-dasharray: 7 5; animation: flujo .6s linear infinite; }
 @keyframes flujo { to { stroke-dashoffset: -12; } }
-#grafo .nodo { cursor: grab; transition: opacity .35s; }
+#grafo .nodo { cursor: pointer; transition: opacity .35s; outline: none; }
+#grafo .nodo:hover circle.base, #grafo .nodo:focus-visible circle.base { stroke-width: 3.2; filter: drop-shadow(0 0 6px currentColor); }
+#grafo .nodo.sel circle.base { stroke-width: 3.6; filter: drop-shadow(0 0 10px currentColor); fill: #2a1418; }
+#grafo .nodo.sel text.lb { font-weight: 700; }
+#grafo .arista-hit { fill: none; stroke: transparent; stroke-width: 14; cursor: pointer; pointer-events: stroke; }
+#grafo .arista-hit:hover + .arista, #grafo .arista.sel { stroke-width: 3; opacity: 1; }
+#grafo .arista.apagado { opacity: .12; }
 #grafo .nodo circle.base { stroke-width: 2.2; }
 #grafo .nodo text.ic { font-size: 15px; text-anchor: middle; dominant-baseline: central; pointer-events: none; }
 #grafo .nodo text.lb { font-size: 11.5px; fill: var(--text); text-anchor: middle; pointer-events: none; paint-order: stroke; stroke: #0d0809; stroke-width: 3.5px; }
@@ -158,7 +164,8 @@ select.sel { background: var(--panel2); border: 1px solid var(--line2); border-r
 .leyenda { position: absolute; left: 12px; bottom: 10px; display: flex; gap: 12px; font-size: 11.5px; color: var(--muted); background: #0d0809cc; padding: 5px 10px; border-radius: 8px; }
 .leyenda i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; vertical-align: middle; }
 .reloj { position: absolute; right: 12px; top: 10px; font-family: var(--mono); font-size: 13px; background: #0d0809cc; padding: 5px 10px; border-radius: 8px; border: 1px solid var(--line); }
-.paso { padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+.paso { padding: 16px; display: flex; flex-direction: column; gap: 10px; max-height: 470px; overflow-y: auto; scrollbar-width: thin; }
+.paso .ent-link { cursor: pointer; } .paso .ent-link:hover { border-color: var(--accent2) !important; background: #2a1418; }
 .paso .num { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .8px; }
 .paso h4 { margin: 0; font-size: 15.5px; line-height: 1.3; }
 .paso p { margin: 0; color: #dccfd1; font-size: 13px; }
@@ -364,3 +371,34 @@ nav.tabs button.on { border-bottom-color: var(--accent); }
 
 @media (max-width: 1720px) { .sello { display: none; } header.top { gap: 12px; } }
 @media (max-width: 1380px) { .vt-chip { display: none; } }
+
+/* ---------------------------------------------------------------- ficha de entidad (clic en un nodo o flecha del grafo) */
+.ficha { gap: 12px; }
+.ficha .f-cab { display: flex; gap: 10px; align-items: flex-start; }
+.ficha .f-ic { flex: 0 0 38px; height: 38px; border-radius: 50%; border: 2px solid currentColor; display: grid; place-items: center; background: #140b0d; font-size: 17px; }
+.ficha .f-ic svg { width: 19px; height: 19px; }
+.ficha .f-tit { flex: 1; min-width: 0; }
+.ficha .f-tit h4 { word-break: break-all; font-family: var(--mono); font-size: 14.5px; user-select: text; }
+.ficha .f-cerrar { flex: 0 0 auto; padding: 2px 8px; font-size: 12px; }
+.ficha .f-kpis { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.ficha .f-kpis div { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; }
+.ficha .f-kpis b { display: block; font-size: 14px; } .ficha .f-kpis span { color: var(--muted); font-size: 11.5px; }
+.ficha .f-sec { border-top: 1px solid var(--line); padding-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.ficha .f-sec > h5 { margin: 0; font-size: 11.5px; text-transform: uppercase; letter-spacing: .8px; color: var(--muted); font-weight: 600; }
+.ficha dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; margin: 0; font-size: 12.5px; }
+.ficha dt { color: var(--muted); } .ficha dd { margin: 0; word-break: break-word; }
+.ficha .ok { color: var(--host); } .ficha .mal { color: var(--s4); } .ficha .ojo { color: var(--s2); }
+.ficha .f-fila { display: flex; gap: 8px; align-items: baseline; font-size: 12.5px; padding: 4px 6px; border-radius: 6px; cursor: pointer; }
+.ficha .f-fila:hover { background: #2a1418; }
+.ficha .f-fila .h { font-family: var(--mono); color: var(--muted); font-size: 11.5px; flex: 0 0 auto; }
+.ficha .f-fila .x { flex: 1; min-width: 0; }
+.ficha .f-rel { display: flex; flex-direction: column; gap: 3px; }
+.ficha .f-ev { font-family: var(--mono); font-size: 11px; color: #dccfd1; background: #0d0809; border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; max-height: 220px; overflow: auto; white-space: pre-wrap; word-break: break-all; }
+.ficha .f-ev div { padding: 2px 0; border-bottom: 1px dashed #2a1a1d; } .ficha .f-ev div:last-child { border-bottom: 0; }
+.ficha .f-ev span { color: var(--muted); }
+.ficha .f-acc { display: flex; gap: 6px; flex-wrap: wrap; }
+.ficha .f-acc .btn { padding: 4px 9px; font-size: 12px; }
+.ficha .f-hall { font-size: 12.5px; padding: 6px 8px; border-left: 3px solid var(--s2); background: var(--panel2); border-radius: 0 6px 6px 0; }
+.ficha .f-hall.s3 { border-left-color: var(--s3); } .ficha .f-hall.s4 { border-left-color: var(--s4); } .ficha .f-hall.s1 { border-left-color: var(--s1); }
+.ficha .f-hall .muted { font-size: 11.5px; }
+.ficha .cargando { color: var(--muted); font-size: 12.5px; font-style: italic; }

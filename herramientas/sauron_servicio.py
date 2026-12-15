@@ -22,6 +22,7 @@ Requiere Python 3.9+; para los controladores de dominio, `pip install pywinrm`.
 import argparse
 import base64
 import collections
+import gzip
 import hashlib
 import json
 import os
@@ -38,7 +39,7 @@ import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "2.0"
+VERSION = "2.1"
 CASA = os.path.join(os.path.expanduser("~"), ".sauron")
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ORIGENES_BASE = ["https://noctumbria.github.io", "null", "http://127.0.0.1", "http://localhost"]
@@ -140,16 +141,84 @@ class Secretos:
 
 # ====================================================================== flujo de registros en memoria
 class Flujo:
-    def __init__(self, ventana_h, maximo):
+    """Búfer de la ventana (24 h por defecto). Se guarda comprimido en ~/.sauron/estado para no perder la ventana al reiniciar."""
+
+    def __init__(self, ventana_h, maximo, archivo=None):
         self.ventana, self.maximo = ventana_h * 3600, maximo
         self.reg = collections.deque()
         self.seq = 0
         self.lock = threading.Lock()
+        self.archivo = archivo
+        self.precargados, self.precarga_hasta = set(), 0
+        self.guardado_seq = 0
+        if archivo:
+            self.cargar()
+
+    @staticmethod
+    def _huella(fuente, formato, d):
+        return hashlib.sha1(json.dumps([fuente, formato, d], ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")).digest()
+
+    def cargar(self):
+        if not os.path.exists(self.archivo):
+            return
+        limite = ahora() - self.ventana
+        n = 0
+        try:
+            with gzip.open(self.archivo, "rt", encoding="utf-8") as fh:
+                for linea in fh:
+                    try:
+                        t, f, fm, d = json.loads(linea)
+                    except ValueError:
+                        continue  # línea cortada por un apagado brusco
+                    if t < limite:
+                        continue
+                    self.seq += 1
+                    self.reg.append((self.seq, t, f, fm, d))
+                    self.precargados.add(self._huella(f, fm, d))
+                    n += 1
+        except (OSError, EOFError) as e:
+            log(f"No se pudo leer el búfer guardado ({e}); se parte de cero.")
+        while len(self.reg) > self.maximo:
+            self.reg.popleft()
+        # las fuentes vuelven a pedir su historia al arrancar: lo ya cargado se descarta durante unas horas
+        self.precarga_hasta = ahora() + 12 * 3600
+        self.guardado_seq = self.seq
+        if n:
+            log(f"Búfer recuperado: {n} registros de la ventana anterior")
+
+    def guardar(self, forzar=False):
+        if not self.archivo or (self.seq == self.guardado_seq and not forzar):
+            return
+        with self.lock:
+            copia = [(t, f, fm, d) for (_, t, f, fm, d) in self.reg]
+            seq = self.seq
+        os.makedirs(os.path.dirname(self.archivo), exist_ok=True)
+        tmp = self.archivo + ".tmp"
+        with gzip.open(tmp, "wt", encoding="utf-8", compresslevel=5) as fh:
+            for x in copia:
+                fh.write(json.dumps(x, ensure_ascii=False, default=str))
+                fh.write("\n")
+        os.replace(tmp, self.archivo)
+        self.guardado_seq = seq
 
     def agregar(self, fuente, formato, datos):
         if not datos:
             return 0
         t = ahora()
+        if self.precargados:
+            if t > self.precarga_hasta:
+                self.precargados = set()
+            else:
+                nuevos = []
+                for d in datos:
+                    h = self._huella(fuente, formato, d)
+                    if h in self.precargados:
+                        self.precargados.discard(h)
+                    else:
+                        nuevos.append(d)
+                datos = nuevos
+                if not datos:
+                    return 0
         with self.lock:
             for d in datos:
                 self.seq += 1
@@ -544,6 +613,7 @@ class ActiveDirectory(Fuente):
         if os.path.exists(self.archivo):
             with open(self.archivo, encoding="utf-8") as fh:
                 self.anterior = json.load(fh)
+            self.srv.fichas["ad"] = self.anterior
         self.estado["detalle"] = f"LDAP · inventario y postura (cada {int(self.cada / 60)} min)"
 
     def ciclo(self):
@@ -560,6 +630,7 @@ class ActiveDirectory(Fuente):
         inv["leido"] = ahora()
         cambios = self.comparar(self.anterior, inv) if self.anterior else []
         self.anterior = inv
+        self.srv.fichas["ad"] = inv
         os.makedirs(os.path.dirname(self.archivo), exist_ok=True)
         with open(self.archivo, "w", encoding="utf-8") as fh:
             json.dump(inv, fh)
@@ -638,7 +709,12 @@ class Linux(Fuente):
                 if r.returncode not in (0, 1) and not r.stdout:
                     raise RuntimeError((r.stderr or "").strip()[:150] or f"código {r.returncode}")
                 for l in r.stdout.splitlines():
-                    if not l.strip() or l.startswith("--") or self.ruido.search(l):
+                    if not l.strip() or l.startswith("--"):
+                        continue
+                    partes_l = l.split(None, 2)
+                    if len(partes_l) >= 2:  # el journal trae el hostname real del servidor (p. ej. «debian» en el .41)
+                        self.srv.fichas.setdefault("linux_nombres", {})[partes_l[1].lower()] = {"nombre": s.get("nombre") or s["host"], "ip": s["host"], "puerto": s.get("puerto", 22)}
+                    if self.ruido.search(l):
                         continue
                     h = hashlib.sha1((k + l).encode()).digest()
                     if h in self.vistos:
@@ -714,6 +790,11 @@ class Bitdefender(Fuente):
             equipos += res.get("items") or []
             if pagina >= res.get("pagesCount", 1):
                 break
+        self.srv.fichas["bitdefender"] = [{"nombre": e.get("name") or "", "fqdn": e.get("fqdn") or "", "ip": e.get("ip") or "", "macs": e.get("macs") or [],
+                                            "so": e.get("operatingSystemVersion") or "", "protegido": bool(e.get("isManaged")), "etiqueta": e.get("label") or "",
+                                            "tipo": {1: "equipo", 2: "máquina virtual", 3: "EC2", 4: "VM de Azure"}.get(e.get("machineType"), ""),
+                                            "politica": ((e.get("policy") or {}).get("name") or "") if isinstance(e.get("policy"), dict) else ""} for e in equipos]
+        self.srv.fichas["bitdefender_leido"] = ahora()
         sin = [e for e in equipos if not e.get("isManaged")]
         so = collections.Counter((e.get("operatingSystemVersion") or "s/i").split(" (")[0] for e in equipos)
         hall = []
@@ -743,6 +824,7 @@ class Entra(Fuente):
         if os.path.exists(self.archivo):
             with open(self.archivo, encoding="utf-8") as fh:
                 self.anterior = json.load(fh)
+            self.srv.fichas["entra"] = self.anterior
         self.estado["detalle"] = f"Graph · roles, cuentas e invitados (cada {int(self.cada / 60)} min). Sin licencia P1 no hay inicios de sesión."
 
     def token(self):
@@ -773,6 +855,7 @@ class Entra(Fuente):
                          for r in roles], "leido": ahora()}
         cambios = self.comparar(self.anterior, inv) if self.anterior else []
         self.anterior = inv
+        self.srv.fichas["entra"] = inv
         os.makedirs(os.path.dirname(self.archivo), exist_ok=True)
         with open(self.archivo, "w", encoding="utf-8") as fh:
             json.dump(inv, fh)
@@ -987,6 +1070,85 @@ class VirusTotal:
         return out
 
 
+# ====================================================================== ficha de una entidad (cuenta, equipo, IP)
+ES_IP = re.compile(r"\d{1,3}(?:\.\d{1,3}){3}")
+
+
+def _dns_inverso(ip, espera=1.5):
+    res = {}
+
+    def f():
+        try:
+            res["n"] = socket.gethostbyaddr(ip)[0]
+        except Exception:
+            pass
+    th = threading.Thread(target=f, daemon=True)
+    th.start()
+    th.join(espera)
+    return res.get("n")
+
+
+def ficha_entidad(srv, t, v, alias):
+    """Todo lo que el inventario sabe de una cuenta, un equipo o una IP. Solo lee lo que ya está en memoria (más un DNS inverso)."""
+    ad = srv.fichas.get("ad") or {}
+    en = srv.fichas.get("entra") or {}
+    bd = srv.fichas.get("bitdefender") or []
+    v = (v or "").strip()
+    out = {"t": t, "v": v, "leido": {"ad": ad.get("leido"), "entra": en.get("leido"), "bitdefender": srv.fichas.get("bitdefender_leido")},
+           "dominio": ad.get("dominio"), "ad": None, "entra": None, "bitdefender": [], "dns": {}, "vigilado": []}
+    if t == "usuario":
+        c = v.lower().rsplit("\\", 1)[-1]
+        base = c.split("@")[0]
+        u = next((x for x in ad.get("usuarios") or [] if x["sam"].lower() == base or (x.get("upn") or "").lower() == c), None)
+        if u:
+            uac = u.get("uac") or 0
+            out["ad"] = {"tipo": "cuenta", "sam": u["sam"], "nombre": u.get("nombre"), "upn": u.get("upn"), "habilitada": not (uac & UAC_DESHABILITADA),
+                         "ultimo": u.get("ultimo"), "clave": u.get("clave"), "creado": u.get("creado"), "bloqueo": u.get("bloqueo"),
+                         "clave_no_vence": bool(uac & UAC_NO_VENCE), "sin_clave": bool(uac & UAC_SIN_CLAVE), "sin_preaut": bool(uac & UAC_SIN_PREAUT),
+                         "spn": u.get("spn") or 0, "admincount": u.get("admincount") or 0, "rid": u.get("rid"),
+                         "grupos": sorted({g["nombre"] for g in ad.get("grupos") or [] if u["sam"].lower() in {m.lower() for m in g.get("miembros") or []}}),
+                         "grupos_priv": sorted({g["nombre"] for g in ad.get("grupos") or [] if g.get("privilegiado") and u["sam"].lower() in {m.lower() for m in g.get("miembros") or []}})}
+        upns = {c} | ({u["upn"].lower()} if u and u.get("upn") else set())
+        e = next((x for x in en.get("usuarios") or [] if x["upn"] in upns), None)
+        if e:
+            out["entra"] = {"upn": e["upn"], "habilitada": e["habilitado"], "tipo": e["tipo"], "creado": e.get("creado"),
+                            "roles": sorted(r["nombre"] for r in en.get("roles") or [] if e["upn"] in r["miembros"])}
+        return out
+    ips = [x for x in [v] + list(alias) if ES_IP.fullmatch(x or "")][:4]
+    nombres = set()
+    if t == "host":
+        nombres.add(v.split(".")[0].lower())
+    for ip in ips:
+        n = _dns_inverso(ip)
+        out["dns"][ip] = n
+        if n:
+            nombres.add(n.split(".")[0].lower())
+    if t == "dominio":
+        return out
+    eq = next((x for x in ad.get("equipos") or [] if x["nombre"].lower() in nombres), None)
+    if eq:
+        out["ad"] = {"tipo": "equipo", "nombre": eq["nombre"], "so": eq.get("so"), "version": eq.get("version"), "ultimo": eq.get("ultimo"),
+                     "creado": eq.get("creado"), "habilitada": not ((eq.get("uac") or 0) & UAC_DESHABILITADA), "dc": bool(eq.get("dc"))}
+    out["bitdefender"] = [b for b in bd if b["nombre"].lower() in nombres or b["fqdn"].split(".")[0].lower() in nombres or (b["ip"] and b["ip"] in ips)][:5]
+    fu = srv.cfg.get("fuentes") or {}
+    vistos = set()
+    for s in ((fu.get("linux") or {}).get("servidores") or []) if (fu.get("linux") or {}).get("activo") else []:
+        if s.get("host") in ips or (s.get("nombre") or "").lower() in nombres:
+            vistos.add(s["host"])
+            out["vigilado"].append(f"Servidor Linux vigilado por SSH: {s.get('nombre') or s['host']} ({s['host']})")
+    for hn, s in (srv.fichas.get("linux_nombres") or {}).items():
+        if hn in nombres and s["ip"] not in vistos:
+            vistos.add(s["ip"])
+            out["vigilado"].append(f"Servidor Linux vigilado por SSH: {s['nombre']} ({s['ip']}); su hostname es «{hn}»")
+    dcs = (fu.get("dc") or {}).get("servidores") or [] if (fu.get("dc") or {}).get("activo") else []
+    if any(ip in dcs for ip in ips) or (eq and eq.get("dc")):
+        out["vigilado"].append("Controlador de dominio: SAURON lee su registro de seguridad por WinRM")
+    fg = str((fu.get("fortigate") or {}).get("url") or "")
+    if any(ip and ip in fg for ip in ips):
+        out["vigilado"].append("Es el FortiGate: SAURON lee sus registros por la API")
+    return out
+
+
 # ====================================================================== servicio y API HTTP
 FUENTES = {"fortigate": FortiGate, "dc": Controladores, "ad": ActiveDirectory, "linux": Linux, "bitdefender": Bitdefender, "entra": Entra, "syslog": Syslog}
 
@@ -996,8 +1158,10 @@ class Servicio:
         self.cfg, self.depurar = cfg, depurar
         self.inicio = ahora()
         self.secretos = Secretos(cfg)
-        self.flujo = Flujo(float(cfg.get("ventana_horas", 24)), int(cfg.get("max_registros", 400000)))
+        self.flujo = Flujo(float(cfg.get("ventana_horas", 24)), int(cfg.get("max_registros", 400000)),
+                           None if cfg.get("persistir") is False else os.path.join(CASA, "estado", "flujo.jsonl.gz"))
         self.inventario = {}
+        self.fichas = {}  # inventario completo (AD, Entra, Bitdefender) para la ficha de cada entidad; solo en memoria
         self.fuentes = []
         for fid, fc in (cfg.get("fuentes") or {}).items():
             if fid in FUENTES and fc.get("activo"):
@@ -1087,6 +1251,12 @@ def crear_manejador(srv, origenes):
                 return self._json(200, {"seq": seq, "registros": regs}, o)
             if partes == ["inventario"]:
                 return self._json(200, srv.inventario, o)
+            if partes == ["entidad"]:
+                t = (q.get("t") or [""])[0]
+                if t not in ("usuario", "host", "ip", "dominio", "hash"):
+                    return self._json(400, {"error": "tipo de entidad desconocido"}, o)
+                alias = [a for a in (q.get("alias") or [""])[0].split(",") if a][:8]
+                return self._json(200, ficha_entidad(srv, t, (q.get("v") or [""])[0][:256], alias), o)
             if partes == ["vigilancia"]:
                 return self._json(200, {"carpetas": [], "archivos": []}, o)
             if len(partes) == 3 and partes[0] == "vt" and partes[1] in RUTAS_VT:
@@ -1130,6 +1300,15 @@ def main():
         return
     for f in srv.fuentes:
         f.start()
+
+    def guardar_periodico():  # la tarea programada se detiene sin aviso: se guarda cada 2 min
+        while True:
+            time.sleep(120)
+            try:
+                srv.flujo.guardar()
+            except Exception as e:
+                log(f"No se pudo guardar el búfer: {e}")
+    threading.Thread(target=guardar_periodico, daemon=True, name="guardar").start()
     puerto = int(cfg.get("puerto", 8765))
     origenes = ORIGENES_BASE + cfg.get("origenes", [])
     http = ThreadingHTTPServer(("127.0.0.1", puerto), crear_manejador(srv, origenes))
@@ -1140,6 +1319,11 @@ def main():
         http.serve_forever()
     except KeyboardInterrupt:
         log("SAURON detenido.")
+    finally:
+        try:
+            srv.flujo.guardar(forzar=True)
+        except Exception as e:
+            log(f"No se pudo guardar el búfer: {e}")
 
 
 if __name__ == "__main__":

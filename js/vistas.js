@@ -132,7 +132,10 @@
   }
 
   // ------------------------------------------------------------------ grafo de ataque
-  function grafo(svg, inc, cfg, alClicNodo) {
+  /** Grafo del incidente. `al` = { nodo(n), arista(e), fondo() }: clic en un nodo, en una flecha o en el fondo (una función = solo nodo). */
+  function grafo(svg, inc, cfg, al) {
+    if (typeof al === "function") al = { nodo: al };
+    al = al || {};
     svg.innerHTML = "";
     const W = svg.clientWidth || 900, H = svg.clientHeight || 470;
     svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
@@ -203,8 +206,12 @@
       return `M${x0},${y0} Q${cx},${cy} ${x1},${y1}`;
     }
     for (const e of aristas) {
+      e.k = e.a + "|" + e.b;
+      // franja invisible más ancha (antes de la línea, para el :hover) para que la flecha se pueda clicar
+      e.hit = el("path", { class: "arista-hit", d: camino(e) }, ga);
       e.el = el("path", { class: "arista", d: camino(e), stroke: sc[e.sev], "marker-end": `url(#fl${e.sev})` }, ga);
-      el("title", {}, e.el).textContent = [...e.pasos].sort((x, y) => x - y).map((p) => `${p + 1}. ${inc.detecciones[p].titulo}`).join("\n");
+      el("title", {}, e.hit).textContent = [...e.pasos].sort((x, y) => x - y).map((p) => `${p + 1}. ${inc.detecciones[p].titulo}`).join("\n") + "\n(clic para ver el detalle)";
+      e.hit.addEventListener("click", (ev) => { ev.stopPropagation(); if (al.arista) al.arista(e); });
     }
     for (const n of nodos) {
       const col = colorEntidad(n, cfg);
@@ -221,25 +228,40 @@
         el("rect", { x: -w / 2, y: -8, width: w, height: 16, fill: badge[1] }, b);
         el("text", {}, b).textContent = badge[0];
       }
-      el("title", {}, g0).textContent = `${V.ETQ_TIPO[n.t]}: ${n.v}${n.alias && n.alias.length ? " (" + n.alias.join(", ") + ")" : ""}\nPrimera aparición: ${V.fmtHora(n.primera)}\nRoles: ${n.roles.join(", ")}`;
+      el("title", {}, g0).textContent = `${V.ETQ_TIPO[n.t]}: ${n.v}${n.alias && n.alias.length ? " (" + n.alias.join(", ") + ")" : ""}\nPrimera aparición: ${V.fmtHora(n.primera)}\nRoles: ${n.roles.join(", ")}\n(clic para ver toda su información · arrastra para moverlo)`;
+      g0.setAttribute("tabindex", "0");
+      g0.setAttribute("role", "button");
+      g0.setAttribute("aria-label", `${V.ETQ_TIPO[n.t]} ${n.v}: ver ficha`);
       n.el = g0;
-      // arrastrar
+      // arrastrar; si casi no se movió, es un clic y abre la ficha
       g0.addEventListener("pointerdown", (ev) => {
+        if (ev.button !== 0) return;
         ev.preventDefault();
+        ev.stopPropagation();
         g0.setPointerCapture(ev.pointerId);
         const inv = svg.getScreenCTM().inverse();
+        const x0 = ev.clientX, y0 = ev.clientY;
+        let movio = false;
         const mover = (m) => {
+          if (!movio && Math.hypot(m.clientX - x0, m.clientY - y0) < 4) return;
+          movio = true;
           const p = new DOMPoint(m.clientX, m.clientY).matrixTransform(inv);
           n.x = p.x; n.y = p.y;
           g0.setAttribute("transform", `translate(${n.x},${n.y})`);
-          aristas.forEach((e) => { if (e.a === n.k || e.b === n.k) e.el.setAttribute("d", camino(e)); });
+          aristas.forEach((e) => { if (e.a === n.k || e.b === n.k) { const d = camino(e); e.el.setAttribute("d", d); e.hit.setAttribute("d", d); } });
         };
-        const fin = () => { g0.removeEventListener("pointermove", mover); g0.removeEventListener("pointerup", fin); };
+        const fin = () => {
+          g0.removeEventListener("pointermove", mover); g0.removeEventListener("pointerup", fin); g0.removeEventListener("pointercancel", fin);
+          if (!movio && al.nodo) al.nodo(n);
+        };
         g0.addEventListener("pointermove", mover);
         g0.addEventListener("pointerup", fin);
+        g0.addEventListener("pointercancel", fin);
       });
-      g0.addEventListener("dblclick", () => alClicNodo && alClicNodo(n));
+      g0.addEventListener("keydown", (ev) => { if ((ev.key === "Enter" || ev.key === " ") && al.nodo) { ev.preventDefault(); al.nodo(n); } });
     }
+    // clic en el fondo: volver a la vista completa
+    svg.addEventListener("click", (ev) => { if (ev.target === svg && al.fondo) al.fondo(); });
     /** Muestra el estado del ataque hasta el paso i (inclusive). i = null: todo, sin destacar. */
     function hasta(i) {
       const actual = i == null ? null : new Set(inc.detecciones[i]._claves.map((x) => x.k));
@@ -249,11 +271,28 @@
       }
       for (const e of aristas) {
         e.el.classList.toggle("escondido", i != null && e.paso > i);
+        e.hit.classList.toggle("escondido", i != null && e.paso > i);
         e.el.classList.toggle("actual", i != null && e.pasos.has(i));
       }
     }
+    /** Destaca un nodo (y sus vecinos) o una flecha; el resto queda atenuado. sel = {nodo: clave} | {arista: "a|b"} | null. */
+    function seleccionar(sel) {
+      const kN = sel && sel.nodo, kA = sel && sel.arista;
+      const vecinos = new Set();
+      if (kN) { vecinos.add(kN); aristas.forEach((e) => { if (e.a === kN || e.b === kN) { vecinos.add(e.a); vecinos.add(e.b); } }); }
+      if (kA) { const [a, b] = kA.split("|"); vecinos.add(a); vecinos.add(b); }
+      for (const n of nodos) {
+        n.el.classList.toggle("sel", n.k === kN);
+        n.el.classList.toggle("apagado", !!(kN || kA) && !vecinos.has(n.k));
+      }
+      for (const e of aristas) {
+        const toca = kN ? e.a === kN || e.b === kN : kA ? e.k === kA : true;
+        e.el.classList.toggle("sel", !!(kN || kA) && toca);
+        e.el.classList.toggle("apagado", !toca);
+      }
+    }
     hasta(null);
-    return { hasta, nodos, aristas };
+    return { hasta, seleccionar, nodos, aristas, nodo: (k) => N[k] };
   }
 
   Object.assign(V, { anillo, sankey, grafo, colorEntidad, iconoEntidad, iconoSVG, ICONOS });

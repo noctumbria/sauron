@@ -299,7 +299,7 @@
   }
 
   // ================================================================== incidentes
-  let rep = { i: null, timer: null, vel: 1, graf: null };
+  let rep = { i: null, timer: null, vel: 1, graf: null, ficha: null, fichaInc: null };
   function detener() {
     if (rep.timer) clearInterval(rep.timer);
     rep.timer = null;
@@ -361,7 +361,7 @@
       <div class="repro">
         <div class="lienzo"><svg id="grafo"></svg>
           <div class="reloj" id="reloj">${fmtFecha(inc.ts)}</div>
-          <div class="leyenda"><span><i style="background:var(--ext)"></i>IP externa</span><span><i style="background:var(--int)"></i>IP interna</span><span><i style="background:var(--usr)"></i>Cuenta</span><span><i style="background:var(--host)"></i>Equipo</span><span><i style="background:var(--dom)"></i>Dominio</span><span class="dim">· arrastra los nodos</span></div>
+          <div class="leyenda"><span><i style="background:var(--ext)"></i>IP externa</span><span><i style="background:var(--int)"></i>IP interna</span><span><i style="background:var(--usr)"></i>Cuenta</span><span><i style="background:var(--host)"></i>Equipo</span><span><i style="background:var(--dom)"></i>Dominio</span><span class="dim">· clic en un nodo o flecha para ver todo · arrastra para mover</span></div>
         </div>
         <div class="paso" id="paso"></div>
       </div>
@@ -388,7 +388,7 @@
       <div>
         <div class="panel"><h3>Historia del ataque</h3><div class="historia">${h.intro.map((l) => `<p>${esc(l)}</p>`).join("")}</div>
           <h3>Entidades involucradas</h3>
-          <div class="ents">${inc.entidades.sort((a, b) => a.primera - b.primera).map((e) => `<span class="chip" style="border-color:${V.colorEntidad(e, est.cfg)}55" title="${esc(V.ETQ_TIPO[e.t])} · ${e.roles.join(", ")}">${V.iconoEntidad(e, est.cfg)} ${esc(e.t === "hash" ? e.v.slice(0, 16) + "…" : e.v)}${e.alias.length ? ` <span class="dim">${esc(e.alias.join(", "))}</span>` : ""}${V.vt.insignia(e.t, e.v)}</span>`).join("")}</div>
+          <div class="ents" id="entsInc">${inc.entidades.sort((a, b) => a.primera - b.primera).map((e) => `<span class="chip ent-link" data-k="${esc(e.k)}" style="border-color:${V.colorEntidad(e, est.cfg)}55;cursor:pointer" title="${esc(V.ETQ_TIPO[e.t])} · ${e.roles.join(", ")} · clic para ver su ficha">${V.iconoEntidad(e, est.cfg)} ${esc(e.t === "hash" ? e.v.slice(0, 16) + "…" : e.v)}${e.alias.length ? ` <span class="dim">${esc(e.alias.join(", "))}</span>` : ""}${V.vt.insignia(e.t, e.v)}</span>`).join("")}</div>
         </div>
         <div class="panel" style="margin-top:16px"><h3>Triage</h3>
           <div class="triage">
@@ -408,9 +408,17 @@
     </div>`;
 
     // ----- grafo y reproducción
-    rep.graf = V.grafo($("#grafo"), inc, est.cfg, (nodo) => { $("#tl").scrollIntoView({ behavior: "smooth" }); toast(`${V.ETQ_TIPO[nodo.t]}: ${nodo.v}`); });
+    const fichaPrev = rep.fichaInc === inc.id ? rep.ficha : null;
+    dibujarGrafo(inc);
     rep.i = null;
     pintarPaso(inc);
+    $("#paso").addEventListener("click", (ev) => clicEnPanel(inc, ev));
+    $("#entsInc").addEventListener("click", (ev) => {
+      const c = ev.target.closest("[data-k]"); if (!c) return;
+      abrirFicha(inc, c.dataset.k); $(".repro").scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+    if (fichaPrev && fichaPrev.nodo && inc.entidades.some((x) => x.k === fichaPrev.nodo)) abrirFicha(inc, fichaPrev.nodo);
+    else if (fichaPrev && fichaPrev.arista) { const a = rep.graf.aristas.find((x) => x.k === fichaPrev.arista); if (a) abrirArista(inc, a); }
     $("#bPlay").onclick = () => (rep.timer ? detener() : reproducir(inc));
     $("#bIni").onclick = () => { detener(); irPaso(inc, 0); };
     $("#bAnt").onclick = () => { detener(); irPaso(inc, Math.max(0, (rep.i == null ? n : rep.i) - 1)); };
@@ -465,12 +473,15 @@
   function pintarPaso(inc) {
     const n = inc.detecciones.length;
     const p = $("#paso");
+    p.classList.remove("ficha");
+    if (rep.ficha) { rep.ficha = null; if (rep.graf) rep.graf.seleccionar(null); }
     $("#avance").style.width = rep.i == null ? "100%" : `${n === 1 ? 100 : (rep.i / (n - 1)) * 100}%`;
     $("#contador").textContent = rep.i == null ? `${n} pasos` : `${rep.i + 1} / ${n}`;
     if (rep.i == null) {
       $("#reloj").textContent = `${fmtHora(inc.ts)} → ${fmtHora(inc.tsFin)}`;
       p.innerHTML = `<div class="num">Vista completa</div><h4>${inc.detecciones.length} detecciones, ${inc.entidades.length} entidades</h4>
         <p>Presiona <b>▶ Reproducir</b> para ver cómo avanzó el ataque, paso a paso y en orden cronológico. Las flechas muestran quién actuó sobre quién; el nodo <b style="color:var(--s4)">P0</b> es el paciente cero.</p>
+        <p class="muted" style="font-size:12.5px"><b style="color:var(--text)">Clic en cualquier nodo</b> para ver su ficha completa (directorio, antivirus, eventos, relaciones y otros incidentes) o <b style="color:var(--text)">en una flecha</b> para ver qué pasó entre esos dos.</p>
         ${inc.p0 ? `<p class="muted">${esc(inc.p0motivo)}</p>` : ""}
         <p style="color:#f0c2c8;font-size:12.5px">${inc.tacticas.map((x) => V.TACTICAS[x].n).join(" → ") || "sin táctica asignada"}</p>`;
       return;
@@ -482,15 +493,289 @@
       <div class="cs" style="display:flex;gap:5px;flex-wrap:wrap"><span class="chip s${d.sev}">${V.SEV[d.sev]}</span>${d.tactica ? `<span class="chip tac">${esc(V.TACTICAS[d.tactica].n)}</span>` : ""}${d.tecnica ? `<span class="chip tec">${d.tecnica}</span>` : ""}${d.compromiso ? `<span class="chip s4">Compromiso</span>` : ""}</div>
       <p>${esc(d.resumen)}</p>
       <div class="muted" style="font-size:12px">${d.eventos.length} evento(s) · ${[...new Set(d.eventos.map((e) => e.fuente))].join(", ")} · agente: ${esc((V.DETECTORES.find((x) => x.id === d.detector) || {}).nombre || d.detector)}</div>
-      <div style="display:flex;flex-wrap:wrap;gap:5px">${d.entidades.map((e) => `<span class="chip" title="${e.rol}">${V.iconoEntidad(e, est.cfg)} ${esc(e.t === "hash" ? e.v.slice(0, 16) + "…" : e.v)}${V.vt.insignia(e.t, e.v)}</span>`).join("")}</div>`;
+      <div style="display:flex;flex-wrap:wrap;gap:5px">${d.entidades.map((e, j) => `<span class="chip ent-link" data-k="${esc(d._claves[j].k)}" title="${e.rol} · clic para ver su ficha">${V.iconoEntidad(e, est.cfg)} ${esc(e.t === "hash" ? e.v.slice(0, 16) + "…" : e.v)}${V.vt.insignia(e.t, e.v)}</span>`).join("")}</div>`;
+  }
+
+
+  // ================================================================== ficha de entidad (clic en un nodo o una flecha del grafo)
+  function dibujarGrafo(inc) {
+    rep.graf = V.grafo($("#grafo"), inc, est.cfg, {
+      nodo: (n) => abrirFicha(inc, n.k),
+      arista: (a) => abrirArista(inc, a),
+      fondo: () => { if (rep.ficha) cerrarFicha(inc); },
+    });
+  }
+  function cerrarFicha(inc) {
+    rep.ficha = null; rep.fichaInc = null;
+    if (rep.graf) rep.graf.seleccionar(null);
+    pintarPaso(inc);
+  }
+  const ROL = { origen: "Origen (actuó)", objetivo: "Objetivo (recibió la acción)", rel: "Relacionado" };
+  const sinDominio = (x) => String(x || "").toLowerCase().trim().replace(/^.*\\/, "");
+  const reLit = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  function valoresEnt(e) {
+    const vs = new Set([e.v, ...(e.alias || [])].map((x) => String(x).toLowerCase().trim()));
+    if (e.t === "usuario") for (const x of [...vs]) { const s0 = sinDominio(x); vs.add(s0); vs.add(s0.split("@")[0]); }
+    if (e.t === "host") for (const x of [...vs]) if (!/^\d+\.\d+\.\d+\.\d+$/.test(x)) vs.add(x.split(".")[0]);
+    vs.delete("");
+    return vs;
+  }
+  /** ¿El evento menciona a la entidad? Usa los campos normalizados (no busca texto suelto, salvo IP, dominio y hash). */
+  function eventoDeEntidad(ev, e, vs, re) {
+    const chk = (x) => {
+      if (!x) return false;
+      x = String(x).toLowerCase().trim();
+      if (vs.has(x)) return true;
+      if (e.t === "usuario") { const s0 = sinDominio(x); return vs.has(s0) || vs.has(s0.split("@")[0]); }
+      if (e.t === "host" && !/^\d+\.\d+\.\d+\.\d+$/.test(x)) return vs.has(x.split(".")[0]);
+      return false;
+    };
+    switch (e.t) {
+      case "usuario": return chk(ev.usuario) || chk(ev.actor);
+      case "host": return chk(ev.host) || chk(ev.srcHost) || chk(ev.srcip) || chk(ev.dstip);
+      case "ip": return chk(ev.srcip) || chk(ev.dstip) || (!!re && re.test(ev.raw || ""));
+      case "dominio": { const d = String(ev.dominio || "").toLowerCase(); return (!!d && [...vs].some((v) => d === v || d.endsWith("." + v))) || (!!re && re.test(ev.raw || "")); }
+      default: return !!re && re.test(ev.raw || "");
+    }
+  }
+  function hallazgosDe(e, vs) {
+    if (est.esDemo || !V.vivo.inventario) return [];
+    const out = [];
+    for (const x of Object.values(V.vivo.inventario)) for (const h of (x && x.hallazgos) || []) {
+      const toca = (h.objetos || []).some((o) => {
+        o = String(o).toLowerCase(); const t0 = o.split(" ")[0];
+        return vs.has(o) || vs.has(t0) || (e.t === "usuario" && vs.has(t0.split("@")[0])) || (e.t === "host" && vs.has(t0.split(".")[0]));
+      });
+      if (toca) out.push(h);
+    }
+    return out.sort((a, b) => b.sev - a.sev);
+  }
+  const top = (arr, n = 6) => { const c = new Map(); for (const x of arr) if (x) c.set(x, (c.get(x) || 0) + 1); return [...c.entries()].sort((a, b) => b[1] - a[1]).slice(0, n); };
+  const fmtNum = (x) => Number(x || 0).toLocaleString("es-CL");
+  const listaTop = (pares) => pares.length ? pares.map(([k, n]) => `<span class="chip">${esc(k)} <span class="dim">×${fmtNum(n)}</span></span>`).join(" ") : `<span class="dim">—</span>`;
+  const lineaEv = (ev) => `<div><span>${fmtFecha(ev.ts).slice(0, 5)} ${fmtHora(ev.ts)} · ${esc(ev.fuente)}</span> ${esc(ev.raw || ev.detalle || "").slice(0, 420)}</div>`;
+
+  function abrirFicha(inc, k) {
+    const e = inc.entidades.find((x) => x.k === k);
+    if (!e) return;
+    detener();
+    rep.ficha = { nodo: k }; rep.fichaInc = inc.id;
+    if (rep.graf) rep.graf.seleccionar(rep.ficha);
+    const vs = valoresEnt(e);
+    const re = e.t === "usuario" || e.t === "host" ? null : new RegExp(`(?<![\\w.])${reLit(e.v)}(?![\\w.])`, "i");
+    const dets = inc.detecciones.map((d, i) => ({ d, i })).filter(({ d }) => d._claves.some((x) => x.k === k));
+    const evDet = [...new Set(dets.flatMap(({ d }) => d.eventos))];
+    let evInc = evDet.filter((ev) => eventoDeEntidad(ev, e, vs, re));
+    if (!evInc.length) evInc = evDet;
+    evInc.sort((a, b) => a.ts - b.ts);
+    const evTodos = est.eventos.filter((ev) => eventoDeEntidad(ev, e, vs, re));
+    const tsTodos = evTodos.map((x) => x.ts).filter(isFinite);
+    const primeraVez = tsTodos.length ? Math.min(tsTodos[0], e.primera) : e.primera;
+    const ultimaVez = tsTodos.length ? tsTodos[tsTodos.length - 1] : (evInc.length ? evInc[evInc.length - 1].ts : e.primera);
+    // relaciones dentro del incidente
+    const entK = Object.fromEntries(inc.entidades.map((x) => [x.k, x]));
+    const detId = Object.fromEntries(inc.detecciones.map((d, i) => [d.id, { d, i }]));
+    const sale = new Map(), llega = new Map();
+    for (const a of inc.aristas) {
+      if (a.a === k) (sale.get(a.b) || sale.set(a.b, new Set()).get(a.b)).add(a.det);
+      if (a.b === k) (llega.get(a.a) || llega.set(a.a, new Set()).get(a.a)).add(a.det);
+    }
+    const filaRel = ([k2, ids], flecha) => {
+      const o = entK[k2]; if (!o) return "";
+      const tits = [...ids].map((id) => detId[id]).filter(Boolean).sort((x, y) => x.i - y.i).map((x) => x.d.titulo);
+      return `<div class="f-fila" data-k="${esc(k2)}" title="Ver la ficha de ${esc(o.v)}"><span class="h">${flecha}</span><span class="x">${V.iconoEntidad(o, est.cfg)} <b>${esc(o.v)}</b><br><span class="muted" style="font-size:11.5px">${tits.map(esc).join(" · ")}</span></span></div>`;
+    };
+    const aristaK = (a, b) => (rep.graf ? rep.graf.aristas.find((x) => x.a === a && x.b === b) : null);
+    const otros = est.incidentes.filter((i) => i !== inc && i.entidades.some((x) => x.k === k));
+    const hall = hallazgosDe(e, vs);
+    // con quién se relaciona en toda la ventana
+    const propio = (x) => x && vs.has(String(x).toLowerCase());
+    const cuentas = top(evTodos.map((x) => x.usuario).filter((x) => x && !propio(x)));
+    const origenes = top(evTodos.map((x) => x.srcip || x.srcHost).filter((x) => x && !propio(x)));
+    const destinos = top(evTodos.map((x) => (x.dstip ? x.dstip + (x.dport ? ":" + x.dport : "") : x.dominio || x.host)).filter((x) => x && !propio(String(x).split(":")[0])));
+    const acciones = top(evTodos.map((x) => [x.tipo, x.accion].filter(Boolean).join(" · ")), 8);
+    const fuentes = top(evTodos.map((x) => x.fuente), 8);
+    const badge = inc.p0 && inc.p0.k === k ? `<span class="chip p0">P0 · paciente cero</span>` : inc.origen && inc.origen.k === k ? `<span class="chip s4">Origen externo</span>` : "";
+    const conInventario = V.vivo.conectado && V.vivo.url && !est.esDemo && ["usuario", "host", "ip"].includes(e.t);
+    const p = $("#paso");
+    p.classList.add("ficha");
+    p.innerHTML = `
+      <div class="f-cab">
+        <div class="f-ic" style="color:${V.colorEntidad(e, est.cfg)}">${V.iconoEntidad(e, est.cfg)}</div>
+        <div class="f-tit"><div class="num">${esc(V.ETQ_TIPO[e.t])}${e.interno ? " interna" : e.t === "ip" ? " externa" : ""}</div><h4>${esc(e.v)}</h4>
+          ${e.alias.length ? `<div class="muted mono" style="font-size:11.5px">también: ${esc(e.alias.join(", "))}</div>` : ""}</div>
+        <button class="btn f-cerrar" data-acc="cerrar" title="Volver a la vista completa (o clic en el fondo del grafo)">✕</button>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:5px">${badge}${e.roles.map((r) => `<span class="chip">${esc(ROL[r] || r)}</span>`).join("")}${V.vt.insignia(e.t, e.v)}</div>
+      <div class="f-kpis">
+        <div><b>${dets.length}</b><span>detección(es) en este incidente</span></div>
+        <div><b>${fmtNum(evTodos.length)}</b><span>eventos en la ventana</span></div>
+        <div><b>${fmtHora(primeraVez)}</b><span>primera vez visto · ${fmtFecha(primeraVez).slice(0, 10)}</span></div>
+        <div><b>${fmtHora(ultimaVez)}</b><span>última actividad · ${fmtFecha(ultimaVez).slice(0, 10)}</span></div>
+      </div>
+      <div class="f-acc">
+        <button class="btn" data-acc="eventos" title="Abre la pestaña Eventos filtrada por esta entidad">🔎 Ver sus eventos</button>
+        <button class="btn" data-acc="copiar">⧉ Copiar</button>
+        ${dets.length ? `<button class="btn" data-paso="${dets[0].i}">▶ Ir a su primer paso</button>` : ""}
+      </div>
+      ${conInventario ? `<div class="f-sec"><h5>Directorio, nube y antivirus</h5><div id="fInv"><div class="cargando">Consultando el AD, Entra ID y Bitdefender…</div></div></div>`
+        : est.esDemo && ["usuario", "host", "ip"].includes(e.t) ? `<div class="f-sec"><h5>Directorio, nube y antivirus</h5><div class="cargando">Con el servicio en vivo aquí aparece su ficha del AD, Entra ID y Bitdefender (en la demo los datos son ficticios).</div></div>` : ""}
+      ${hall.length ? `<div class="f-sec"><h5>Postura: hallazgos que la incluyen (${hall.length})</h5>${hall.map((h) => `<div class="f-hall s${h.sev}"><b>${esc(h.titulo)}</b><div class="muted">${esc(h.accion || h.detalle || "")}</div></div>`).join("")}</div>` : ""}
+      <div class="f-sec"><h5>Detecciones en este incidente (${dets.length})</h5>
+        ${dets.map(({ d, i }) => `<div class="f-fila" data-paso="${i}" title="Ir a este paso del ataque"><span class="h">${fmtHora(d.ts)}</span><span class="x"><span class="chip s${d.sev}" style="font-size:10.5px;padding:0 6px">${V.SEV[d.sev]}</span> ${esc(d.titulo)}${d.tactica ? `<br><span class="muted" style="font-size:11.5px">${esc(V.TACTICAS[d.tactica].n)}${d.tecnica ? " · " + d.tecnica : ""} · rol: ${esc(ROL[(d._claves.find((x) => x.k === k) || {}).rol] || "")}</span>` : ""}</span></div>`).join("") || `<span class="dim">—</span>`}
+      </div>
+      ${sale.size || llega.size ? `<div class="f-sec"><h5>Relaciones en el ataque</h5><div class="f-rel">
+        ${[...sale.entries()].map((x) => filaRel(x, "actuó sobre →")).join("")}
+        ${[...llega.entries()].map((x) => filaRel(x, "← recibió de")).join("")}
+      </div></div>` : ""}
+      <div class="f-sec"><h5>Actividad en toda la ventana</h5>
+        <dl>
+          <dt>Fuentes</dt><dd>${listaTop(fuentes)}</dd>
+          <dt>Qué hizo</dt><dd>${listaTop(acciones)}</dd>
+          ${e.t !== "usuario" ? `<dt>Cuentas</dt><dd>${listaTop(cuentas)}</dd>` : ""}
+          <dt>Desde</dt><dd>${listaTop(origenes)}</dd>
+          <dt>Hacia</dt><dd>${listaTop(destinos)}</dd>
+        </dl>
+      </div>
+      <div class="f-sec"><h5>Evidencia de este incidente (${fmtNum(evInc.length)} evento(s))</h5>
+        <div class="f-ev" id="fEv">${evInc.slice(-25).reverse().map(lineaEv).join("") || `<span class="dim">Sin eventos.</span>`}</div>
+        ${evInc.length > 25 ? `<button class="btn peq" data-acc="mas">Mostrar los ${fmtNum(evInc.length)}</button>` : ""}
+      </div>
+      ${otros.length ? `<div class="f-sec"><h5>Aparece también en ${otros.length} incidente(s)</h5>${otros.map((o) => `<div class="f-fila" data-inc="${esc(o.id)}" title="Abrir ese incidente"><span class="h"><span class="chip s${o.banda.sev}" style="font-size:10.5px;padding:0 6px">${o.score}</span></span><span class="x">${esc(o.titulo)}<br><span class="muted" style="font-size:11.5px">${fmtFecha(o.ts).slice(0, 16)} · ${o.detecciones.length} det.</span></span></div>`).join("")}</div>` : ""}`;
+    p.scrollTop = 0;
+    rep.fichaEv = evInc;
+    rep.fichaEnt = e;
+    if (conInventario) {
+      const url = `${V.vivo.url}/api/entidad?t=${encodeURIComponent(e.t)}&v=${encodeURIComponent(e.v)}&alias=${encodeURIComponent((e.alias || []).join(","))}`;
+      fetch(url, { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.status === 404 ? "el servicio es antiguo; reinícialo" : "HTTP " + r.status))))
+        .then((j) => { if (rep.ficha && rep.ficha.nodo === k && $("#fInv")) $("#fInv").innerHTML = htmlInventario(j, e); })
+        .catch((err) => { if ($("#fInv")) $("#fInv").innerHTML = `<div class="cargando">No se pudo consultar el inventario: ${esc(err.message)}.</div>`; });
+    }
+  }
+
+  const fSeg = (t) => (t == null || t === "" ? "—" : fmtFecha(typeof t === "number" ? t * 1000 : Date.parse(t)));
+  const haceDias = (t) => {
+    if (t == null || t === "") return "";
+    const ms = typeof t === "number" ? t * 1000 : Date.parse(t);
+    const d = Math.floor((Date.now() - ms) / 864e5);
+    return ` <span class="muted">(${d <= 0 ? "hoy" : d === 1 ? "hace 1 día" : `hace ${fmtNum(d)} días`})</span>`;
+  };
+  const sino = (b, si, no, malSi) => `<span class="${b ? (malSi ? "mal" : "ok") : malSi ? "ok" : "mal"}">${b ? si : no}</span>`;
+  function htmlInventario(j, e) {
+    const out = [];
+    const dom = j.dominio ? esc(j.dominio) : "el dominio";
+    if (Object.keys(j.dns || {}).length) out.push(`<dl><dt>DNS inverso</dt><dd class="mono">${Object.entries(j.dns).map(([ip, n]) => `${esc(ip)} → ${n ? esc(n) : '<span class="dim">sin nombre</span>'}`).join("<br>")}</dd></dl>`);
+    const a = j.ad;
+    if (a && a.tipo === "cuenta") {
+      const diasClave = a.clave ? Math.floor((Date.now() / 1000 - a.clave) / 86400) : null;
+      out.push(`<div><b>Active Directory</b> <span class="muted">· ${dom}</span></div><dl>
+        ${a.nombre ? `<dt>Nombre</dt><dd>${esc(a.nombre)}</dd>` : ""}
+        <dt>Cuenta</dt><dd class="mono">${esc(a.sam)}${a.upn ? `<br>${esc(a.upn)}` : ""}</dd>
+        <dt>Estado</dt><dd>${sino(a.habilitada, "Habilitada", "Deshabilitada")}${a.bloqueo ? ` · <span class="ojo">bloqueo registrado ${fSeg(a.bloqueo)}</span>` : ""}</dd>
+        <dt>Último inicio</dt><dd>${a.ultimo ? fSeg(a.ultimo) + haceDias(a.ultimo) : '<span class="ojo">nunca</span>'}<br><span class="dim" style="font-size:11px">lastLogonTimestamp: se replica con hasta 14 días de atraso</span></dd>
+        <dt>Contraseña</dt><dd>cambiada ${fSeg(a.clave)}${haceDias(a.clave)}${a.clave_no_vence ? '<br><span class="mal">nunca vence</span>' : ""}${diasClave != null && diasClave > 365 ? ' <span class="ojo">· más de un año</span>' : ""}${a.sin_clave ? '<br><span class="mal">puede quedar vacía (PASSWD_NOTREQD)</span>' : ""}${a.sin_preaut ? '<br><span class="mal">sin preautenticación Kerberos</span>' : ""}</dd>
+        <dt>Creada</dt><dd>${fSeg(a.creado)}${haceDias(a.creado)}</dd>
+        <dt>Privilegios</dt><dd>${a.grupos_priv.length ? a.grupos_priv.map((g) => `<span class="chip s3">${esc(g)}</span>`).join(" ") : '<span class="ok">sin grupos privilegiados</span>'}${a.admincount && !a.grupos_priv.length ? '<br><span class="ojo">adminCount=1 residual</span>' : ""}</dd>
+        ${a.grupos.length > a.grupos_priv.length ? `<dt>Otros grupos</dt><dd>${a.grupos.filter((g) => !a.grupos_priv.includes(g)).map((g) => `<span class="chip">${esc(g)}</span>`).join(" ")}</dd>` : ""}
+        ${a.spn ? `<dt>SPN</dt><dd><span class="ojo">${a.spn} SPN · expuesta a kerberoasting</span></dd>` : ""}
+        ${a.rid ? `<dt>RID</dt><dd class="mono">${a.rid}${a.rid === 500 ? ' <span class="ojo">· administrador integrado</span>' : ""}</dd>` : ""}
+      </dl>`);
+    } else if (a && a.tipo === "equipo") {
+      out.push(`<div><b>Active Directory</b> <span class="muted">· equipo de ${dom}</span></div><dl>
+        <dt>Nombre</dt><dd class="mono">${esc(a.nombre)}</dd>
+        <dt>Sistema</dt><dd>${esc(a.so || "—")} <span class="muted">${esc(a.version || "")}</span></dd>
+        <dt>Rol</dt><dd>${a.dc ? '<span class="chip s3">Controlador de dominio</span>' : "Miembro del dominio"}</dd>
+        <dt>Estado</dt><dd>${sino(a.habilitada, "Habilitado", "Deshabilitado")}</dd>
+        <dt>Último contacto</dt><dd>${a.ultimo ? fSeg(a.ultimo) + haceDias(a.ultimo) : "—"}</dd>
+        <dt>Unido al dominio</dt><dd>${fSeg(a.creado)}</dd>
+      </dl>`);
+    } else if (e.t === "usuario") {
+      out.push(`<div class="cargando">No existe en el AD de ${dom}. ${/^(root|admin|debian|ubuntu|www-data|postgres|mysql|oracle|pi|user|test|guest)$/i.test(sinDominio(e.v)) ? "Es una cuenta local típica de Linux o de un equipo; revisa en qué servidor se usa (sección Actividad)." : "Puede ser una cuenta local, de una aplicación o un nombre que un atacante está probando."}</div>`);
+    }
+    const en = j.entra;
+    if (en) out.push(`<div><b>Entra ID</b> <span class="muted">· Microsoft 365</span></div><dl>
+        <dt>Cuenta</dt><dd class="mono">${esc(en.upn)}</dd>
+        <dt>Estado</dt><dd>${sino(en.habilitada, "Habilitada", "Deshabilitada")} · ${en.tipo === "Guest" ? '<span class="ojo">invitado externo</span>' : "miembro"}</dd>
+        <dt>Creada</dt><dd>${fSeg(en.creado)}</dd>
+        <dt>Roles</dt><dd>${en.roles.length ? en.roles.map((r) => `<span class="chip s3">${esc(r)}</span>`).join(" ") : '<span class="ok">sin roles administrativos</span>'}</dd>
+      </dl>`);
+    if ((j.bitdefender || []).length) out.push(`<div><b>Bitdefender GravityZone</b></div>${j.bitdefender.map((b) => `<dl>
+        <dt>Equipo</dt><dd class="mono">${esc(b.nombre)}${b.fqdn && b.fqdn !== b.nombre ? `<br>${esc(b.fqdn)}` : ""}</dd>
+        <dt>Agente</dt><dd>${sino(b.protegido, "Instalado y administrado", "Sin agente: no está protegido")}</dd>
+        ${b.ip ? `<dt>IP</dt><dd class="mono">${esc(b.ip)}</dd>` : ""}
+        ${b.so ? `<dt>Sistema</dt><dd>${esc(b.so)}</dd>` : ""}
+        ${b.politica ? `<dt>Política</dt><dd>${esc(b.politica)}</dd>` : ""}
+        ${b.tipo ? `<dt>Tipo</dt><dd>${esc(b.tipo)}</dd>` : ""}
+        ${b.macs && b.macs.length ? `<dt>MAC</dt><dd class="mono">${b.macs.slice(0, 3).map(esc).join("<br>")}</dd>` : ""}
+      </dl>`).join("")}`);
+    else if (e.t !== "usuario" && !a) out.push(`<div class="cargando">${(j.vigilado || []).length ? '<span class="ojo">No está unido al dominio ni tiene el agente de Bitdefender</span>: su único control es el registro que lee SAURON.' : `No figura en el AD ni en Bitdefender: ${e.interno ? "equipo no administrado (servidor Linux, dispositivo de red, impresora o equipo personal)" : "dirección fuera de la red"}.`}</div>`);
+    if ((j.vigilado || []).length) out.push(`<dl><dt>SAURON</dt><dd>${j.vigilado.map(esc).join("<br>")}</dd></dl>`);
+    const l = j.leido || {};
+    out.push(`<div class="dim" style="font-size:11px">Inventario leído: AD ${l.ad ? fSeg(l.ad).slice(11, 16) : "—"} · Entra ${l.entra ? fSeg(l.entra).slice(11, 16) : "—"} · Bitdefender ${l.bitdefender ? fSeg(l.bitdefender).slice(11, 16) : "—"}</div>`);
+    return out.join("");
+  }
+
+  function abrirArista(inc, ar) {
+    detener();
+    rep.ficha = { arista: ar.k }; rep.fichaInc = inc.id;
+    if (rep.graf) rep.graf.seleccionar(rep.ficha);
+    const entK = Object.fromEntries(inc.entidades.map((x) => [x.k, x]));
+    const A = entK[ar.a], B = entK[ar.b];
+    const pasos = [...ar.pasos].sort((x, y) => x - y);
+    const sc = { 1: "var(--s1)", 2: "var(--s2)", 3: "var(--s3)", 4: "var(--s4)" };
+    const nEv = new Set(pasos.flatMap((i) => inc.detecciones[i].eventos)).size;
+    const p = $("#paso");
+    p.classList.add("ficha");
+    p.innerHTML = `
+      <div class="f-cab"><div class="f-tit"><div class="num">Relación en el ataque</div>
+        <h4 style="font-family:var(--sans)">${esc(A.v)} → ${esc(B.v)}</h4></div>
+        <button class="btn f-cerrar" data-acc="cerrar" title="Volver a la vista completa">✕</button></div>
+      <div class="f-rel">
+        <div class="f-fila" data-k="${esc(A.k)}"><span class="h">origen</span><span class="x">${V.iconoEntidad(A, est.cfg)} <b>${esc(A.v)}</b> <span class="muted">${esc(V.ETQ_TIPO[A.t])}</span></span></div>
+        <div class="f-fila" data-k="${esc(B.k)}"><span class="h">destino</span><span class="x">${V.iconoEntidad(B, est.cfg)} <b>${esc(B.v)}</b> <span class="muted">${esc(V.ETQ_TIPO[B.t])}</span></span></div>
+      </div>
+      <div class="f-kpis"><div><b>${pasos.length}</b><span>detección(es)</span></div><div><b>${fmtNum(nEv)}</b><span>eventos de respaldo</span></div></div>
+      ${pasos.map((i) => { const d = inc.detecciones[i]; return `<div class="f-sec">
+        <div class="f-fila" data-paso="${i}" title="Ir a este paso"><span class="h">${fmtHora(d.ts)}</span><span class="x"><b>${esc(d.titulo)}</b></span></div>
+        <div style="display:flex;gap:5px;flex-wrap:wrap"><span class="chip s${d.sev}" style="border-color:${sc[d.sev]}">${V.SEV[d.sev]}</span>${d.tactica ? `<span class="chip tac">${esc(V.TACTICAS[d.tactica].n)}</span>` : ""}${d.tecnica ? `<span class="chip tec" title="${esc(V.TECNICAS[d.tecnica] || "")}">${d.tecnica}</span>` : ""}</div>
+        <p>${esc(d.resumen)}</p>
+        <div class="f-ev">${d.eventos.slice(0, 12).map(lineaEv).join("")}${d.eventos.length > 12 ? `<div class="dim">… y ${fmtNum(d.eventos.length - 12)} eventos más (en la línea de tiempo)</div>` : ""}</div>
+      </div>`; }).join("")}`;
+    p.scrollTop = 0;
+  }
+
+  function clicEnPanel(inc, ev) {
+    const t = ev.target.closest("[data-k],[data-paso],[data-inc],[data-acc]");
+    if (!t || !$("#paso").contains(t)) return;
+    if (t.dataset.k) return abrirFicha(inc, t.dataset.k);
+    if (t.dataset.paso != null && t.dataset.paso !== "") { detener(); return irPaso(inc, Number(t.dataset.paso)); }
+    if (t.dataset.inc) {
+      const k = rep.ficha && rep.ficha.nodo;
+      est.sel = t.dataset.inc; rep.fichaInc = t.dataset.inc; rep.ficha = k ? { nodo: k } : null;
+      renderIncidentes();
+      const c = $(`#lista .inc-card[data-id="${CSS.escape(t.dataset.inc)}"]`); if (c) c.scrollIntoView({ block: "nearest" });
+      return;
+    }
+    const acc = t.dataset.acc, e = rep.fichaEnt;
+    if (acc === "cerrar") return cerrarFicha(inc);
+    if (acc === "mas" && rep.fichaEv) { $("#fEv").innerHTML = rep.fichaEv.slice().reverse().map(lineaEv).join(""); t.remove(); return; }
+    if (acc === "copiar" && e) { navigator.clipboard.writeText(e.v).then(() => toast(`Copiado: ${V.enmascarar(e.v)}`), () => toast("No se pudo copiar")); return; }
+    if (acc === "eventos" && e) {
+      irTab("eventos");
+      const f = $("#fTexto");
+      if (f) { f.value = e.t === "usuario" ? sinDominio(e.v).split("@")[0] : e.v; filtrarEventos(); f.focus(); }
+    }
   }
 
   // ================================================================== informe
   function exportarInforme(inc) {
     const t = tri(inc.id);
     const h = V.historia(inc);
-    if (rep.graf) rep.graf.hasta(null);
+    if (rep.graf) { rep.graf.hasta(null); rep.graf.seleccionar(null); }
     const svg = $("#grafo").cloneNode(true);
+    $$(".arista-hit", svg).forEach((x) => x.remove());
+    if (rep.graf && rep.ficha) rep.graf.seleccionar(rep.ficha);
     svg.setAttribute("xmlns", "http://www.w3.org/2000/svg");
     svg.setAttribute("width", "100%");
     const estilo = document.createElementNS("http://www.w3.org/2000/svg", "style");
@@ -999,7 +1284,7 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
         anchoPrev = window.innerWidth;
         if (est.tab === "flujo") dibujarSankey();
         const inc = est.incidentes.find((i) => i.id === est.sel);
-        if (est.tab === "incidentes" && inc && $("#grafo")) { rep.graf = V.grafo($("#grafo"), inc, est.cfg); rep.graf.hasta(rep.i); }
+        if (est.tab === "incidentes" && inc && $("#grafo")) { dibujarGrafo(inc); rep.graf.hasta(rep.i); if (rep.ficha) rep.graf.seleccionar(rep.ficha); }
       }, 250);
     });
     $("#bAjustes").onclick = abrirAjustes;
