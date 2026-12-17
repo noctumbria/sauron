@@ -17,7 +17,7 @@ import re
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
 RAIZ = os.path.dirname(AQUI)
-VERSION = "1.4.1"
+VERSION = "1.4.2"
 
 CSP = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
        "img-src data: blob:; connect-src 'self' http://127.0.0.1:* http://localhost:*; font-src 'none'; media-src 'none'; "

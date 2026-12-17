@@ -47,7 +47,7 @@ import sauron_defensa
 import sauron_sigma
 import sauron_exposicion  # noqa: E402  (inteligencia de IP, avisos, agentes de defensa y aprendizaje)
 
-VERSION = "1.4.1"
+VERSION = "1.4.2"
 CASA = os.path.join(os.path.expanduser("~"), ".sauron")
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ORIGENES_BASE = ["https://noctumbria.github.io", "null", "http://127.0.0.1", "http://localhost"]
@@ -400,8 +400,8 @@ class FortiGate(Fuente):
 # ---------------------------------------------------------------------- Controladores de dominio (WinRM)
 PS_EVENTOS = r"""
 # SAURON-COLECTOR (lectura de eventos; SAURON ignora este mismo script en el registro de PowerShell)
-[Console]::OutputEncoding = [Text.Encoding]::UTF8
 $ErrorActionPreference = 'SilentlyContinue'
+try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }  # con PowerShell Remoting no hay consola
 $ids = @(__IDS_BASE__)
 $idsExtra = @(__IDS__)
 $idsSys = @(__IDS_SYS__)
