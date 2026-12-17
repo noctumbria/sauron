@@ -164,7 +164,13 @@
       "secreto": {
         "env": "SAURON_RESP_GRAPH_SECRET"
       }
-    }
+    },
+    "nunca_bloquear": [
+      "10.0.0.5  # el propio servidor de SAURON",
+      "10.0.0.10  # controladores de dominio",
+      "10.0.0.1  # firewall",
+      "NOTEBOOK-TI-01  # notebooks de TI (por nombre: su IP cambia)"
+    ]
   },
   "avisos": {
     "umbral": 3,

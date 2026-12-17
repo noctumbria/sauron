@@ -466,6 +466,33 @@ class SinConector(Exception):
     pass
 
 
+def nunca_bloquear(srv, ip):
+    """Motivo si la IP está en defensa.nunca_bloquear (IP, red o nombre de equipo, resuelto con el DHCP y el DNS que ve SAURON).
+    Las reglas de bloqueo del firewall son any/any: bloquear uno de estos equipos cortaría la red o al propio SAURON."""
+    lista = (srv.cfg.get("defensa") or {}).get("nunca_bloquear") or []
+    try:
+        a = ipaddress.ip_address(str(ip))
+    except ValueError:
+        return None
+    nombres = set()
+    for x in lista:
+        x = str(x).split("#")[0].strip()
+        if not x:
+            continue
+        try:
+            if a in ipaddress.ip_network(x, strict=False):
+                return f"está en la lista de equipos que SAURON nunca bloquea ({x})"
+            continue
+        except ValueError:
+            nombres.add(x.lower())
+    if nombres:  # nombres de equipo: notebooks de TI con IP dinámica
+        dhcp = srv.fichas.get("dhcp") or {}
+        n = ((dhcp.get(str(ip)) or {}).get("n") or "").lower()
+        if n and n in nombres:
+            return f"es {n.upper()}, que está en la lista de equipos que SAURON nunca bloquea"
+    return None
+
+
 class Conectores:
     """Cada acción usa una credencial de escritura PROPIA y acotada (defensa.* del config), nunca las de lectura."""
 
@@ -493,6 +520,10 @@ class Conectores:
             return json.loads(x.read() or b"{}")
 
     def bloquear_ip(self, ip, motivo):
+        # última barrera, justo antes de tocar el firewall: nunca una IP interna ni una de la lista protegida
+        veto = nunca_bloquear(self.srv, ip) or (None if es_publica(ip) else "no es una IP pública")
+        if veto:
+            raise RuntimeError(f"bloqueo rechazado: {ip} {veto}")
         grupo = (self.cfg.get("fortigate") or {}).get("grupo", "SAURON-BLOQUEO")
         nombre = f"SAURON-{ip}"
         try:
@@ -683,6 +714,12 @@ class Defensa(threading.Thread):
         o = str(objetivo).lower()
         if o in prot:
             return "está en la lista de protegidos"
+        veto = nunca_bloquear(self.srv, objetivo)
+        if veto:
+            return veto
+        nb = {str(x).split("#")[0].strip().lower() for x in self.cfg.get("nunca_bloquear") or []}
+        if accion == "aislar_equipo" and o in nb:
+            return "está en la lista de equipos que SAURON nunca toca"
         if accion == "bloquear_ip":
             if not es_publica(objetivo):
                 return "no es una IP pública (nunca se bloquean IPs internas)"
