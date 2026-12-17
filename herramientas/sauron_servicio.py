@@ -47,7 +47,7 @@ import sauron_defensa
 import sauron_sigma
 import sauron_exposicion  # noqa: E402  (inteligencia de IP, avisos, agentes de defensa y aprendizaje)
 
-VERSION = "1.4.0"
+VERSION = "1.4.1"
 CASA = os.path.join(os.path.expanduser("~"), ".sauron")
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ORIGENES_BASE = ["https://noctumbria.github.io", "null", "http://127.0.0.1", "http://localhost"]
@@ -412,7 +412,12 @@ function Leer-Grupos($lista, $max) {
   $out = @()
   for ($i = 0; $i -lt $lista.Count; $i += 20) {
     $c = ($lista[$i..([Math]::Min($i + 19, $lista.Count - 1))] | ForEach-Object { "EventID=$_" }) -join ' or '
-    $out += @(Get-WinEvent -LogName Security -FilterXPath "*[System[($c) and $(Rango)]]" -MaxEvents $max -Oldest)
+    try {
+      $q = New-Object System.Diagnostics.Eventing.Reader.EventLogQuery('Security', [System.Diagnostics.Eventing.Reader.PathType]::LogName, "*[System[($c) and $(Rango)]]")
+      $r = New-Object System.Diagnostics.Eventing.Reader.EventLogReader($q); $k = 0
+      while ($k -lt $max) { $e = $r.ReadEvent(); if (-not $e) { break }; $out += $e; $k++ }
+      $r.Dispose()
+    } catch { }
   }
   $out
 }
@@ -488,6 +493,27 @@ $fil = foreach ($e in @($ev + $sys + $psl + $def)) {
 """
 
 
+RECHAZO_CREDENCIAL = ("credentials were rejected", "Failed to authenticate", "logon failure", "401")
+
+
+def ps_remoto(host, usuario, clave, script, timeout=100):
+    """Corre PowerShell en un equipo Windows y devuelve (stdout, stderr, código).
+    Prefiere PowerShell Remoting (PSRP, librería pypsrp): una cuenta de solo lectura en «Usuarios de administración
+    remota» y «Lectores del registro de eventos» basta, y el script no tiene tope de largo. Sin pypsrp usa la consola
+    remota de WinRM (WinRS), que en los DC suele exigir ser administrador."""
+    try:
+        from pypsrp.client import Client
+    except ImportError:
+        import winrm
+        return ps_por_stdin(winrm.Session(f"http://{host}:5985/wsman", auth=(usuario, clave), transport="ntlm",
+                                          read_timeout_sec=timeout + 20, operation_timeout_sec=timeout), script)
+    cl = Client(host, username=usuario, password=clave, ssl=False, auth="ntlm", connection_timeout=30,
+                operation_timeout=timeout, read_timeout=timeout + 30)
+    out, streams, con_error = cl.execute_ps(script)
+    err = "\n".join(str(x) for x in streams.error)
+    return (out or "").encode("utf-8"), err.encode("utf-8"), (1 if con_error and not out else 0)
+
+
 def ps_por_stdin(sesion, script):
     """Corre un script de PowerShell largo por WinRM enviándolo por la entrada estándar.
     run_ps lo pasa en la línea de comandos (tope de 8 KB); comprimirlo sería lo mismo que hace el malware."""
@@ -551,9 +577,6 @@ class Controladores(Fuente):
         maximo = int(self.cfg.get("max_por_ciclo", 4000))
         for ip in self.cfg["servidores"]:
             try:
-                if ip not in self.sesiones:
-                    self.sesiones[ip] = winrm.Session(f"http://{ip}:5985/wsman", auth=(self.usuario, self.clave), transport="ntlm",
-                                                      read_timeout_sec=120, operation_timeout_sec=100)
                 m = self.marca[ip]
                 ids, ids_sys, campos = self.requisitos()
                 ps = (PS_EVENTOS.replace("__ULTIMO__", str(m["sec"])).replace("__ULTIMO_SYS__", str(m["sys"]))
@@ -563,7 +586,7 @@ class Controladores(Fuente):
                       .replace("__CAMPOS__", campos)
                       .replace("__MS__", str(int(self.cfg.get("historia_min", 60)) * 60000)).replace("__MAX__", str(maximo))
                       .replace("__RAPIDO__", str(int(self.cfg.get("lectura_rapida", 8000)))))
-                out, err, rc = ps_por_stdin(self.sesiones[ip], ps)
+                out, err, rc = ps_remoto(ip, self.usuario, self.clave, ps, timeout=100)
                 if rc != 0 and not out:
                     raise RuntimeError(err.decode("utf-8", "replace")[:200])
                 j = json.loads(out.decode("utf-8-sig", "replace").strip() or "{}")
@@ -577,9 +600,8 @@ class Controladores(Fuente):
                 atrasado = atrasado or int(j.get("leidos") or 0) >= maximo
                 todos.extend(evs)
             except Exception as e:
-                self.sesiones.pop(ip, None)
                 msg = str(e)
-                if "credentials were rejected" in msg:  # no insistir: la política bloquea a los 5 intentos
+                if any(x in msg for x in RECHAZO_CREDENCIAL):  # no insistir: la política bloquea a los 5 intentos
                     self.detener.set()
                     msg = "credenciales rechazadas; se detiene esta fuente para no bloquear la cuenta"
                 errores.append(f"{ip}: {msg[:160]}")
@@ -1941,7 +1963,7 @@ class Servicio:
         self.sigma = sauron_sigma.ReglasSigma(self, sc, CASA) if sc.get("activo", True) else None
         sauron_exposicion.log = log
         ec = cfg.get("exposicion") or {}
-        self.exposicion = sauron_exposicion.Exposicion(self, ec, CASA, ps_por_stdin) if ec.get("activo", True) else None
+        self.exposicion = sauron_exposicion.Exposicion(self, ec, CASA, ps_remoto) if ec.get("activo", True) else None
 
     def estado(self):
         return {"ok": True, "version": VERSION, "equipo": socket.gethostname(), "desde": self.inicio, "seq": self.flujo.seq,

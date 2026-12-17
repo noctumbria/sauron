@@ -124,10 +124,10 @@ $iis = Get-Service W3SVC
 
 
 class Exposicion(threading.Thread):
-    def __init__(self, srv, cfg, casa, ps_por_stdin):
+    def __init__(self, srv, cfg, casa, ps_remoto):
         super().__init__(daemon=True, name="exposicion")
         self.srv, self.cfg = srv, cfg or {}
-        self.ps = ps_por_stdin
+        self.ps = ps_remoto
         self.dir = os.path.join(casa, "estado", "exposicion")
         os.makedirs(self.dir, exist_ok=True)
         self.archivo = os.path.join(self.dir, "estado.json")
@@ -286,8 +286,7 @@ class Exposicion(threading.Thread):
             except OSError:
                 destino = n
             try:
-                o, err, rc = self.ps(winrm.Session(f"http://{destino}:5985/wsman", auth=(u, p), transport="ntlm",
-                                                   read_timeout_sec=90, operation_timeout_sec=80), PS_WIN)
+                o, err, rc = self.ps(destino, u, p, PS_WIN, 80)
                 j = json.loads(o.decode("utf-8-sig", "replace").strip() or "{}")
                 j["leido"] = ahora()
                 j["so"] = e.get("so")
@@ -296,7 +295,7 @@ class Exposicion(threading.Thread):
                 m = str(ex)
                 if "5985" in m and ("ConnectTimeout" in m or "Max retries" in m or "refused" in m.lower()):
                     m = "No responde por WinRM (puerto 5985): sin lectura del nivel de parche."
-                if "credentials were rejected" in m:
+                if any(x in m for x in ("credentials were rejected", "Failed to authenticate", "logon failure")):
                     self.est["rechazos"][n] = ahora()
                     m = "credenciales rechazadas (no se reintenta en 24 h)"
                 prev = self.est["windows"].get(n) or {}
