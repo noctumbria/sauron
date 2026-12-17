@@ -6,7 +6,7 @@
   "use strict";
   const V = g.SAURON;
   const NOMBRES = { fortigate: "FortiGate", dc: "Controladores de dominio", ad: "Active Directory", linux: "Servidores Linux",
-    bitdefender: "Bitdefender", entra: "Entra ID", syslog: "Syslog", csirt: "CSIRT Nacional (ANCI)" };
+    bitdefender: "Bitdefender", entra: "Entra ID", syslog: "Syslog", csirt: "CSIRT Nacional (ANCI)", senuelos: "Señuelos" };
   const vivo = (V.vivo = {
     url: "", conectado: false, estado: null, seq: 0, inventario: null, nombres: null, error: "", activo: false,
     ultimoSondeo: 0, ultimosRegistros: 0, NOMBRES,
@@ -59,7 +59,7 @@
       const lector = V.LECTOR_POR_ID[g0.fmt];
       if (!lector) continue;
       const nombre = `En vivo · ${NOMBRES[g0.f] || g0.f}`;
-      const texto = g0.fmt === "windows" || g0.fmt === "inventario" ? JSON.stringify(g0.datos) : g0.datos.join("\n");
+      const texto = ["windows", "inventario", "senuelo"].includes(g0.fmt) ? JSON.stringify(g0.datos) : g0.datos.join("\n");
       let evs = [];
       try { evs = lector.leer(texto, nombre, { anio: new Date().getFullYear() }); } catch (e) { console.error("lector", g0.fmt, e); }
       for (const e of evs) { const s = g0.seqs[e.linea - 1]; if (s) e.linea = s; }

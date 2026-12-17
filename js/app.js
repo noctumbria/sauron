@@ -181,6 +181,7 @@
       iocInfo: ctxS.ioc_info || {},
       noEnlazar: juntar(cfgUsuario.noEnlazar, pistas.noEnlazar), dnsInternos: juntar(cfgUsuario.dnsInternos, pistas.dnsInternos),
       destinosConfiables: juntar(cfgUsuario.destinosConfiables, pistas.destinosConfiables),
+      cuentasTrampa: juntar(cfgUsuario.cuentasTrampa, pistas.cuentasTrampa),
       ioc: [ioc, ...(ctxS.ioc || [])].join("\n"), vtResultados: V.vt.resultados, vtVigilancia: V.vt.vigilancia,
       vtArchivos: est.archivos.filter((a) => a.lector === "archivo").map((a) => ({ nombre: a.nombre, sha256: a.sha256, ts: a.cargado })),
     }));
@@ -218,6 +219,7 @@
     if (t === "postura") renderPostura();
     if (t === "anci") renderAnci();
     if (t === "defensa") renderDefensa();
+    if (t === "cobertura") V.cobertura.render($("#t-cobertura"), est, esc);
     if (t === "eventos") renderEventos();
     $("#novedades").classList.add("oculto");
     window.scrollTo(0, 0);
@@ -242,6 +244,7 @@
     if (est.tab === "vivo") renderVivo();
     if (est.tab === "postura") renderPostura();
     if (est.tab === "anci" && !enVivo) renderAnci();
+    if (est.tab === "cobertura" && !enVivo) V.cobertura.render($("#t-cobertura"), est, esc);
     pintarBadgeAnci();
     pintarVivo();
     pintarEstadoVT();
@@ -1656,7 +1659,7 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
   }
 
   // ================================================================== tiempo real
-  const COLOR_FUENTE = { fortigate: "#e8743b", dc: "#f2777f", ad: "#c7a3d6", linux: "#8cc7a8", bitdefender: "#d9a441", entra: "#9db4cc", syslog: "#a8a0a8", csirt: "#ff8a5c" };
+  const COLOR_FUENTE = { fortigate: "#e8743b", dc: "#f2777f", ad: "#c7a3d6", linux: "#8cc7a8", bitdefender: "#d9a441", entra: "#9db4cc", syslog: "#a8a0a8", csirt: "#ff8a5c", senuelos: "#e2c044" };
   const ventanaVivo = () => Number(cfgUsuario.ventanaVivoH) || 6;
   const hace = (ms) => { const s = Math.round((Date.now() - ms) / 1000); return s < 60 ? `hace ${s} s` : s < 3600 ? `hace ${Math.round(s / 60)} min` : `hace ${Math.round(s / 3600)} h`; };
   function alLlegarEventos(lotes) {

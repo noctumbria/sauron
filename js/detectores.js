@@ -39,7 +39,7 @@
     fbIntentos: 8, fbVentanaMin: 10, sprayUsuarios: 5, mfaFallas: 3, exitoTrasMin: 30,
     escaneoPuertos: 15, escaneoHosts: 20, lateralEquipos: 3, exfilMB: 200, beaconMin: 8,
     ventanaCorrelacionH: 6,
-    ioc: "", iocInfo: {}, reglas: "", confiables: "", noEnlazar: "", dominiosPropios: "", dnsInternos: "", destinosConfiables: "",
+    ioc: "", iocInfo: {}, reglas: "", confiables: "", cuentasTrampa: "", noEnlazar: "", dominiosPropios: "", dnsInternos: "", destinosConfiables: "",
     vtActivo: false, vtPuente: "http://127.0.0.1:8765", vtTTLh: 24, vtMax: 60, vtUmbral: 3,
   };
 
@@ -54,6 +54,7 @@
     c._dominios = new Set(lista(c.dominiosPropios).map((x) => x.toLowerCase()));
     c._dnsInternos = new Set(lista(c.dnsInternos));
     c._destConf = lista(c.destinosConfiables).map(parseCidr).filter(Boolean);
+    c._trampa = new Set(lista(Array.isArray(c.cuentasTrampa) ? c.cuentasTrampa.join("\n") : c.cuentasTrampa).map((x) => normUsuario(x)).filter(Boolean));
     c.interno = (ip) => !!ip && enRedes(ip, c._redes);
     return c;
   }
@@ -744,7 +745,48 @@
     },
   };
 
-  const DETECTORES = [credenciales, accesos, reconocimiento, privilegios, lateral, exfiltracion, inteligencia, fuentes, virustotal, propias];
+  // =================================================================== D11 Señuelos (deception): cero falsos positivos por diseño
+  const senuelos = {
+    id: "senuelos", nombre: "Señuelos y credenciales trampa",
+    run(E, c) {
+      const out = [];
+      // 1) contacto con un servicio trampa: nadie legítimo lo usa
+      const toques = E.filter((e) => e.tipo === "senuelo");
+      for (const g of rafagas(toques, (e) => e.srcip, 3600e3)) {
+        const servicios = [...new Set(g.ev.map((e) => e.extra.servicio))];
+        const creds = g.ev.filter((e) => e.extra.tipoSenuelo === "credencial");
+        const vioTrampa = g.ev.some((e) => e.extra.tipoSenuelo === "credencial_trampa_vista");
+        const agentes = [...new Set(g.ev.map((e) => e.extra.agente).filter(Boolean))];
+        const interno = c.interno(g.k);
+        out.push(det({
+          detector: this.id, eventos: g.ev, tactica: creds.length ? "TA0006" : "TA0007", tecnica: creds.length ? "T1110" : "T1046", sev: 4,
+          compromiso: interno,
+          titulo: `${g.k} tocó un señuelo (${servicios.join(", ")})${creds.length ? " e intentó credenciales" : ""}`,
+          resumen: `${interno ? "Un equipo interno" : "Una IP externa"} se conectó a servicios trampa que ningún usuario ni sistema legítimo usa: reconocimiento o ataque en curso, sin falsos positivos.`
+            + (creds.length ? ` Probó ${creds.length} credencial(es) (usuarios: ${[...new Set(creds.map((e) => e.usuario || "—"))].slice(0, 5).join(", ")}).` : "")
+            + (vioTrampa ? " Descargó el archivo con credenciales trampa: si las usa, SAURON lo verá." : "")
+            + (agentes.length ? ` Agente: ${agentes.slice(0, 2).join(" | ")}.` : ""),
+          entidades: [{ t: "ip", v: g.k, rol: "origen" }, { t: "host", v: (c._ipHost || {})[g.k] || "", rol: "origen" }],
+        }));
+      }
+      // 2) uso de una credencial trampa en cualquier fuente (dominio, VPN, Microsoft 365, Linux)
+      if (c._trampa.size) {
+        const usos = E.filter((e) => e.tipo !== "senuelo" && e.usuario && c._trampa.has(e.usuario));
+        for (const g of rafagas(usos, (e) => e.usuario + "|" + (e.srcip || e.srcHost || e.host || "?"), 3600e3)) {
+          const e0 = g.ev[0];
+          out.push(det({
+            detector: this.id, eventos: g.ev, tactica: "TA0006", tecnica: "T1078", sev: 4, compromiso: true,
+            titulo: `Uso de credencial trampa «${e0.usuario}» desde ${e0.srcip || e0.srcHost || e0.host || "?"}`,
+            resumen: `La cuenta «${e0.usuario}» no existe: solo aparece en un archivo trampa del señuelo. Quien la usa (${e0.fuente}, ${g.ev.length} intento(s)) obtuvo esas credenciales del señuelo o de un robo de archivos: es un atacante.`,
+            entidades: [{ t: "ip", v: e0.srcip, rol: "origen" }, { t: "host", v: e0.srcHost, rol: "origen" }, { t: "usuario", v: e0.usuario, rol: "objetivo" }, { t: "host", v: e0.host, rol: "objetivo" }],
+          }));
+        }
+      }
+      return out;
+    },
+  };
+
+  const DETECTORES = [credenciales, accesos, reconocimiento, privilegios, lateral, exfiltracion, inteligencia, fuentes, virustotal, propias, senuelos];
 
   /** Corre todos los detectores. Descarta lo que involucra entidades confiables. */
   function detectar(eventos, cfgCruda) {

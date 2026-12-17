@@ -88,6 +88,8 @@
         { n: `Fuentes independientes que coinciden (${fuentes.length})`, v: Math.min(12, 3 * Math.max(0, fuentes.length - 1)) },
         { n: "Hay evidencia de compromiso (acceso logrado)", v: comp ? 8 : 0 },
       ];
+      // un señuelo no tiene falsos positivos: tocarlo o usar una credencial trampa es un ataque confirmado
+      if (dets.some((d) => d.detector === "senuelos")) partes.push({ n: "Tocó un señuelo o usó una credencial trampa (sin falsos positivos)", v: 30 });
       const score = Math.min(100, partes.reduce((a, p) => a + p.v, 0));
       // paciente cero
       let p0 = null, p0motivo = "";

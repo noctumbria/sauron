@@ -395,8 +395,23 @@
     },
   };
 
+  // =============================================================== Señuelos (servicios y credenciales trampa de SAURON)
+  const senuelo = {
+    id: "senuelo", nombre: "Señuelos de SAURON", fuente: "Señuelo",
+    detecta: () => 0,
+    leer(texto, archivo) {
+      let arr; try { arr = JSON.parse(texto); } catch (e) { return []; }
+      return (Array.isArray(arr) ? arr : [arr]).map((o, i) => ev({
+        ts: parseTs(o.ts), fuente: "Señuelo", archivo, linea: i + 1, raw: JSON.stringify(o), tipo: "senuelo",
+        accion: o.tipo === "credencial" ? "falla" : "info", srcip: limpiaIP(o.srcip), dport: String(o.puerto || ""),
+        usuario: normUsuario(o.usuario || ""), detalle: `${o.servicio} · ${o.tipo}${o.datos ? " · " + o.datos : ""}`.slice(0, 200),
+        extra: { servicio: o.servicio, tipoSenuelo: o.tipo, agente: o.agente || "", largoClave: o.largo_clave },
+      })).filter((e) => isFinite(e.ts));
+    },
+  };
+
   const LECTORES = [fortigate, windows, linux, entra, m365, cef, generico];
-  const LECTOR_POR_ID = { fortigate, windows, linux, entra, m365, cef, json: generico, inventario };
+  const LECTOR_POR_ID = { fortigate, windows, linux, entra, m365, cef, json: generico, inventario, senuelo };
 
   /** Devuelve {lector, confianza} o null. */
   function detectarFormato(texto) {

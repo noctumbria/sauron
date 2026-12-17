@@ -110,6 +110,13 @@
           ]
         }
       ]
+    },
+    "senuelos": {
+      "_nota": "Servicios trampa (puertos en docker/compose.yaml). ignorar: IPs de escáneres legítimos propios.",
+      "activo": false,
+      "tarpit": true,
+      "tarpit_s": 600,
+      "ignorar": []
     }
   },
   "defensa": {
@@ -205,5 +212,11 @@
     "_nota": "Cruza cada alerta del CSIRT con la versión real: tracker de seguridad de Debian, boletín CVRF del MSRC, WinRM a los servidores (credencial de fuentes.dc) y Entra ID (Device.Read.All).",
     "activo": true,
     "cada_min": 60
+  },
+  "consola": {
+    "cuentasTrampa": [
+      "svc-respaldo",
+      "sql_svc_old"
+    ]
   }
 }

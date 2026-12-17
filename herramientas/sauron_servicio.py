@@ -48,7 +48,7 @@ import sauron_sigma
 import sauron_exposicion
 import sauron_salud  # noqa: E402  (inteligencia de IP, avisos, agentes de defensa y aprendizaje)
 
-VERSION = "1.5.0"
+VERSION = "1.6.0"
 CASA = os.path.join(os.path.expanduser("~"), ".sauron")
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ORIGENES_BASE = ["https://noctumbria.github.io", "null", "http://127.0.0.1", "http://localhost"]
@@ -1959,8 +1959,29 @@ def ficha_entidad(srv, t, v, alias):
     return out
 
 
+# ---------------------------------------------------------------------- Señuelos (deception)
+class Senuelos(Fuente):
+    """Servicios y credenciales trampa (herramientas/sauron_senuelo.py): cualquier contacto es un ataque."""
+    nombre = "Señuelos"
+
+    def preparar(self):
+        import sauron_senuelo
+        sauron_senuelo.log = log
+        self.cada = 5
+        trampa = (self.srv.cfg.get("consola") or {}).get("cuentasTrampa") or []
+        self.s = sauron_senuelo.Senuelos(self.cfg, trampa)
+        self.s.iniciar()
+        self.estado["detalle"] = "Trampas: " + ", ".join(f"{s} ({p})" for p, s in sorted(self.s.puertos.items())) + f" · {len(trampa)} credenciales trampa"
+
+    def ciclo(self):
+        out = []
+        while self.s.cola:
+            out.append(self.s.cola.popleft())
+        return [("senuelo", out)] if out else []
+
+
 # ====================================================================== servicio y API HTTP
-FUENTES = {"fortigate": FortiGate, "dc": Controladores, "ad": ActiveDirectory, "linux": Linux, "bitdefender": Bitdefender, "entra": Entra, "syslog": Syslog, "csirt": Csirt}
+FUENTES = {"fortigate": FortiGate, "dc": Controladores, "ad": ActiveDirectory, "linux": Linux, "bitdefender": Bitdefender, "entra": Entra, "syslog": Syslog, "csirt": Csirt, "senuelos": Senuelos}
 
 
 class Servicio:

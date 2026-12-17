@@ -13,6 +13,15 @@ services:
     restart: unless-stopped
     ports:
       - "127.0.0.1:8080:8765"      # solo local: el proxy HTTPS (Caddy) con login va delante
+      # señuelos (herramientas/sauron_senuelo.py): puertos trampa en la IP del servidor; dentro escuchan en 20000+puerto
+      - "21:20021"
+      - "23:20023"
+      - "445:20445"
+      - "1433:21433"
+      - "3306:23306"
+      - "3389:23389"
+      - "5900:25900"
+      - "8888:28888"
     volumes:
       - ./datos:/data
       - ./secretos.env:/run/secrets/sauron.env:ro

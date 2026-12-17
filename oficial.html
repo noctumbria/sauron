@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'self' http://127.0.0.1:* http://localhost:*; font-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'self'; manifest-src 'self'; form-action 'none'; base-uri 'none'">
-<script>window.SAURON_EDICION = "oficial"; window.SAURON_VERSION = "1.5.0";</script>
+<script>window.SAURON_EDICION = "oficial"; window.SAURON_VERSION = "1.6.0";</script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SAURON OFICIAL · Centro de Operaciones de Seguridad</title>
 <meta name="description" content="SAURON convierte miles de líneas de registros (firewall, dominio, Microsoft 365, antivirus, Linux) en incidentes con su historia de ataque. Corre en el navegador, sin red.">
@@ -555,6 +555,16 @@ nav.tabs button.on { border-bottom-color: var(--accent); }
 .exp-acc ol { margin: 4px 0 8px 18px; padding: 0; font-size: 12.5px; display: grid; gap: 3px; }
 .exp-t thead th { position: static; }
 
+/* ---------- cobertura ATT&CK */
+.cob-res { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 4px 16px 12px; }
+.cob-pct { display: grid; line-height: 1.1; margin-right: 8px; }
+.cob-pct b { font-size: 32px; }
+.cob-pct span { font-size: 12px; color: var(--muted, #a8a0a8); }
+.cob-faltas { margin: 0 16px 14px; padding: 8px 12px; border-left: 3px solid #c93040; background: rgba(201,48,64,.08); font-size: 13px; border-radius: 0 6px 6px 0; }
+.cob-faltas ol { margin: 6px 0 0 18px; padding: 0; display: grid; gap: 3px; }
+.cob-t td { vertical-align: top; }
+.cob-t a { color: #ffb3ba; }
+
 </style>
 </head>
 <body class="ed-oficial">
@@ -587,6 +597,7 @@ nav.tabs button.on { border-bottom-color: var(--accent); }
   <button data-tab="postura" class="solo-oficial">Postura <span class="n" id="nPos">–</span></button>
   <button data-tab="anci" class="solo-oficial" title="Alertas de vulnerabilidades del CSIRT Nacional (ANCI), cruzadas con lo que tenemos">Alertas ANCI <span class="n" id="nAnci">–</span></button>
   <button data-tab="defensa" class="solo-oficial" title="Agentes de ciberdefensa, avisos, inteligencia de amenazas y aprendizaje">Defensa <span class="n" id="nDef">–</span></button>
+  <button data-tab="cobertura" title="Qué técnicas de ataque (MITRE ATT&CK) ve SAURON hoy y qué falta para ver el resto">Cobertura ATT&amp;CK</button>
   <button data-tab="vt">VirusTotal <span class="n" id="nVT">0</span></button>
   <button data-tab="eventos">Eventos <span class="n" id="nEv">0</span></button>
   <div class="buscador" role="search">
@@ -605,6 +616,7 @@ nav.tabs button.on { border-bottom-color: var(--accent); }
   <section id="t-postura" class="oculto"></section>
   <section id="t-anci" class="oculto"></section>
   <section id="t-defensa" class="oculto"></section>
+  <section id="t-cobertura" class="oculto"></section>
   <section id="t-vt" class="oculto"></section>
   <section id="t-eventos" class="oculto"></section>
 </main>
@@ -1273,8 +1285,23 @@ nav.tabs button.on { border-bottom-color: var(--accent); }
     },
   };
 
+  // =============================================================== Señuelos (servicios y credenciales trampa de SAURON)
+  const senuelo = {
+    id: "senuelo", nombre: "Señuelos de SAURON", fuente: "Señuelo",
+    detecta: () => 0,
+    leer(texto, archivo) {
+      let arr; try { arr = JSON.parse(texto); } catch (e) { return []; }
+      return (Array.isArray(arr) ? arr : [arr]).map((o, i) => ev({
+        ts: parseTs(o.ts), fuente: "Señuelo", archivo, linea: i + 1, raw: JSON.stringify(o), tipo: "senuelo",
+        accion: o.tipo === "credencial" ? "falla" : "info", srcip: limpiaIP(o.srcip), dport: String(o.puerto || ""),
+        usuario: normUsuario(o.usuario || ""), detalle: `${o.servicio} · ${o.tipo}${o.datos ? " · " + o.datos : ""}`.slice(0, 200),
+        extra: { servicio: o.servicio, tipoSenuelo: o.tipo, agente: o.agente || "", largoClave: o.largo_clave },
+      })).filter((e) => isFinite(e.ts));
+    },
+  };
+
   const LECTORES = [fortigate, windows, linux, entra, m365, cef, generico];
-  const LECTOR_POR_ID = { fortigate, windows, linux, entra, m365, cef, json: generico, inventario };
+  const LECTOR_POR_ID = { fortigate, windows, linux, entra, m365, cef, json: generico, inventario, senuelo };
 
   /** Devuelve {lector, confianza} o null. */
   function detectarFormato(texto) {
@@ -1351,7 +1378,7 @@ nav.tabs button.on { border-bottom-color: var(--accent); }
     fbIntentos: 8, fbVentanaMin: 10, sprayUsuarios: 5, mfaFallas: 3, exitoTrasMin: 30,
     escaneoPuertos: 15, escaneoHosts: 20, lateralEquipos: 3, exfilMB: 200, beaconMin: 8,
     ventanaCorrelacionH: 6,
-    ioc: "", iocInfo: {}, reglas: "", confiables: "", noEnlazar: "", dominiosPropios: "", dnsInternos: "", destinosConfiables: "",
+    ioc: "", iocInfo: {}, reglas: "", confiables: "", cuentasTrampa: "", noEnlazar: "", dominiosPropios: "", dnsInternos: "", destinosConfiables: "",
     vtActivo: false, vtPuente: "http://127.0.0.1:8765", vtTTLh: 24, vtMax: 60, vtUmbral: 3,
   };
 
@@ -1366,6 +1393,7 @@ nav.tabs button.on { border-bottom-color: var(--accent); }
     c._dominios = new Set(lista(c.dominiosPropios).map((x) => x.toLowerCase()));
     c._dnsInternos = new Set(lista(c.dnsInternos));
     c._destConf = lista(c.destinosConfiables).map(parseCidr).filter(Boolean);
+    c._trampa = new Set(lista(Array.isArray(c.cuentasTrampa) ? c.cuentasTrampa.join("\n") : c.cuentasTrampa).map((x) => normUsuario(x)).filter(Boolean));
     c.interno = (ip) => !!ip && enRedes(ip, c._redes);
     return c;
   }
@@ -2056,7 +2084,48 @@ nav.tabs button.on { border-bottom-color: var(--accent); }
     },
   };
 
-  const DETECTORES = [credenciales, accesos, reconocimiento, privilegios, lateral, exfiltracion, inteligencia, fuentes, virustotal, propias];
+  // =================================================================== D11 Señuelos (deception): cero falsos positivos por diseño
+  const senuelos = {
+    id: "senuelos", nombre: "Señuelos y credenciales trampa",
+    run(E, c) {
+      const out = [];
+      // 1) contacto con un servicio trampa: nadie legítimo lo usa
+      const toques = E.filter((e) => e.tipo === "senuelo");
+      for (const g of rafagas(toques, (e) => e.srcip, 3600e3)) {
+        const servicios = [...new Set(g.ev.map((e) => e.extra.servicio))];
+        const creds = g.ev.filter((e) => e.extra.tipoSenuelo === "credencial");
+        const vioTrampa = g.ev.some((e) => e.extra.tipoSenuelo === "credencial_trampa_vista");
+        const agentes = [...new Set(g.ev.map((e) => e.extra.agente).filter(Boolean))];
+        const interno = c.interno(g.k);
+        out.push(det({
+          detector: this.id, eventos: g.ev, tactica: creds.length ? "TA0006" : "TA0007", tecnica: creds.length ? "T1110" : "T1046", sev: 4,
+          compromiso: interno,
+          titulo: `${g.k} tocó un señuelo (${servicios.join(", ")})${creds.length ? " e intentó credenciales" : ""}`,
+          resumen: `${interno ? "Un equipo interno" : "Una IP externa"} se conectó a servicios trampa que ningún usuario ni sistema legítimo usa: reconocimiento o ataque en curso, sin falsos positivos.`
+            + (creds.length ? ` Probó ${creds.length} credencial(es) (usuarios: ${[...new Set(creds.map((e) => e.usuario || "—"))].slice(0, 5).join(", ")}).` : "")
+            + (vioTrampa ? " Descargó el archivo con credenciales trampa: si las usa, SAURON lo verá." : "")
+            + (agentes.length ? ` Agente: ${agentes.slice(0, 2).join(" | ")}.` : ""),
+          entidades: [{ t: "ip", v: g.k, rol: "origen" }, { t: "host", v: (c._ipHost || {})[g.k] || "", rol: "origen" }],
+        }));
+      }
+      // 2) uso de una credencial trampa en cualquier fuente (dominio, VPN, Microsoft 365, Linux)
+      if (c._trampa.size) {
+        const usos = E.filter((e) => e.tipo !== "senuelo" && e.usuario && c._trampa.has(e.usuario));
+        for (const g of rafagas(usos, (e) => e.usuario + "|" + (e.srcip || e.srcHost || e.host || "?"), 3600e3)) {
+          const e0 = g.ev[0];
+          out.push(det({
+            detector: this.id, eventos: g.ev, tactica: "TA0006", tecnica: "T1078", sev: 4, compromiso: true,
+            titulo: `Uso de credencial trampa «${e0.usuario}» desde ${e0.srcip || e0.srcHost || e0.host || "?"}`,
+            resumen: `La cuenta «${e0.usuario}» no existe: solo aparece en un archivo trampa del señuelo. Quien la usa (${e0.fuente}, ${g.ev.length} intento(s)) obtuvo esas credenciales del señuelo o de un robo de archivos: es un atacante.`,
+            entidades: [{ t: "ip", v: e0.srcip, rol: "origen" }, { t: "host", v: e0.srcHost, rol: "origen" }, { t: "usuario", v: e0.usuario, rol: "objetivo" }, { t: "host", v: e0.host, rol: "objetivo" }],
+          }));
+        }
+      }
+      return out;
+    },
+  };
+
+  const DETECTORES = [credenciales, accesos, reconocimiento, privilegios, lateral, exfiltracion, inteligencia, fuentes, virustotal, propias, senuelos];
 
   /** Corre todos los detectores. Descarta lo que involucra entidades confiables. */
   function detectar(eventos, cfgCruda) {
@@ -2372,6 +2441,148 @@ nav.tabs button.on { border-bottom-color: var(--accent); }
 })(typeof window !== "undefined" ? window : globalThis);
 
 </script>
+<script>/* js/cobertura.js */
+/* SAURON — cobertura MITRE ATT&CK: qué ataques ve SAURON hoy, cuáles no y qué falta para verlos.
+ *
+ * El catálogo reúne las técnicas que usan los equipos rojos (las mismas familias que cubren las guías ofensivas
+ * públicas, como claude-red de SnailSploit: Active Directory, movimiento lateral, persistencia, exfiltración, C2,
+ * phishing, evasión, escalada) traducidas a MITRE ATT&CK. Para cada técnica cruza:
+ *   - los detectores propios de SAURON,
+ *   - las reglas Sigma activas que la etiquetan,
+ *   - y si hoy llegan los datos que esas reglas necesitan (por ejemplo, el evento 4769 para Kerberoasting).
+ * Lo que falta se dice en concreto: qué auditoría o fuente hay que encender.
+ */
+(function (g) {
+  "use strict";
+  const V = g.SAURON;
+
+  // técnica -> detectores propios que la emiten (ver js/detectores.js)
+  const PROPIAS = {
+    T1110: "Credenciales: fuerza bruta y contraseña repetida", "T1110.003": "Credenciales: password spraying", T1621: "Credenciales: bombardeo MFA",
+    T1078: "Accesos anómalos y credenciales trampa", T1046: "Reconocimiento interno y señuelos", T1595: "Escaneo desde internet",
+    "T1136.001": "Cuentas locales nuevas (Linux)", "T1136.002": "Cuentas de dominio nuevas", T1098: "Cambios de grupos y cuentas privilegiadas",
+    "T1543.003": "Servicios nuevos en Windows", "T1053.005": "Tareas programadas nuevas", "T1070.001": "Borrado de registros de eventos",
+    "T1562.002": "Cambios a la auditoría", "T1548.003": "Sudo en Linux", T1021: "Movimiento lateral", "T1021.001": "Escritorio remoto",
+    "T1071.001": "Inteligencia de amenazas (C2 web)", "T1071.004": "DNS hacia dominios maliciosos", T1048: "Exfiltración", T1567: "Subidas a servicios web",
+    "T1114.003": "Reglas de reenvío de correo", "T1564.008": "Reglas para ocultar correo", T1105: "Descarga de herramientas", T1190: "Explotación de servicios expuestos",
+  };
+
+  // [categoría ofensiva, técnica, nombre, eventos que la delatan, origen Sigma, EventID que deben llegar, qué hace falta si no hay datos]
+  const CAT = [
+    ["Active Directory", "T1558.003", "Kerberoasting", "4769 con cifrado RC4", "win:security", [4769], "Auditoría «Kerberos Service Ticket Operations» en los DC"],
+    ["Active Directory", "T1558.004", "AS-REP roasting", "4768 sin preautenticación", "win:security", [4768], "Auditoría «Kerberos Authentication Service» en los DC"],
+    ["Active Directory", "T1003.006", "DCSync (copiar las contraseñas del dominio)", "4662 con derechos de replicación", "win:security", [4662], "Auditoría «Directory Service Access» (ya activa) y SACL en la raíz del dominio"],
+    ["Active Directory", "T1649", "Abuso de certificados (ADCS ESC1–ESC15)", "4886/4887 en la entidad certificadora", "win:security", [4886, 4887], "Auditoría de Certificate Services en la CA y enviar sus eventos a SAURON"],
+    ["Active Directory", "T1484.001", "Modificar GPO", "5136 sobre groupPolicyContainer", "win:security", [5136], "Auditoría «Directory Service Changes» (ya activa)"],
+    ["Active Directory", "T1207", "DCShadow / DC falso", "4742 y 5137 con SPN de DC", "win:security", [4742, 5137], "Auditoría «Computer Account Management» (ya activa)"],
+    ["Credenciales", "T1110", "Fuerza bruta", "4625, 4771, 4776, VPN, Entra", "win:security", [4625, 4776], ""],
+    ["Credenciales", "T1110.003", "Password spraying", "Muchas cuentas, una clave", "win:security", [4625, 4776], ""],
+    ["Credenciales", "T1003.001", "Volcado de LSASS (Mimikatz)", "Procesos y PowerShell", "win:process_creation", [4688], "Auditoría de creación de procesos con línea de comandos, o Sysmon"],
+    ["Credenciales", "T1557.001", "Envenenamiento LLMNR/NBT-NS (Responder)", "Tráfico 5355/137 anómalo", "", [], "Sensor de red (puerto espejo) o desactivar LLMNR/NBT-NS por GPO"],
+    ["Credenciales", "T1552.001", "Credenciales en archivos", "Señuelos con credenciales trampa", "", [], ""],
+    ["Movimiento lateral", "T1021", "Servicios remotos", "4624 tipo 3/10 entre equipos", "win:security", [4624], ""],
+    ["Movimiento lateral", "T1021.001", "Escritorio remoto (RDP)", "4624 tipo 10", "win:security", [4624], ""],
+    ["Movimiento lateral", "T1021.002", "Recursos compartidos de admin (PsExec)", "7045 PSEXESVC, 5145", "win:system", [7045], ""],
+    ["Movimiento lateral", "T1550.002", "Pass-the-hash", "4624 NTLM tipo 3 con clave 0", "win:security", [4624], ""],
+    ["Movimiento lateral", "T1021.006", "WinRM remoto", "Procesos wsmprovhost", "win:process_creation", [4688], "Auditoría de creación de procesos, o Sysmon"],
+    ["Persistencia", "T1543.003", "Servicio nuevo de Windows", "7045, 4697", "win:system", [7045], ""],
+    ["Persistencia", "T1053.005", "Tarea programada", "4698, 4702", "win:security", [4698], ""],
+    ["Persistencia", "T1136.002", "Cuenta de dominio nueva", "4720 e inventario del AD", "", [], ""],
+    ["Persistencia", "T1098", "Manipulación de cuentas y grupos", "4728/4732/4756 e inventario", "", [], ""],
+    ["Persistencia", "T1547.001", "Llaves Run del registro", "Cambios de registro", "", [], "Sysmon (eventos 12/13) en servidores y equipos críticos"],
+    ["Escalada", "T1548.003", "Abuso de sudo (Linux)", "auth.log / journal", "linux", [], "Cuenta «sauron» de solo lectura en los Linux"],
+    ["Escalada", "T1068", "Explotación para escalar privilegios", "Exposición real a CVE", "", [], ""],
+    ["Ejecución", "T1059.001", "PowerShell malicioso", "4104 (bloques de script)", "win:ps_script", [4104], "Registro de bloques de script de PowerShell en todos los servidores (hoy solo en un DC)"],
+    ["Ejecución", "T1059.003", "Línea de comandos (cmd)", "Procesos", "win:process_creation", [4688], "Auditoría de creación de procesos con línea de comandos, o Sysmon"],
+    ["Evasión", "T1070.001", "Borrar registros de eventos", "1102, 104", "win:security", [1102], ""],
+    ["Evasión", "T1562.001", "Apagar el antivirus o EDR", "Defender 5001/5007, Bitdefender", "win:windefend", [5001, 5007], ""],
+    ["Evasión", "T1562.002", "Apagar la auditoría", "4719", "win:security", [4719], ""],
+    ["Evasión", "T1070.006", "Timestomping (anti-forense)", "Cambios de fechas de archivos", "", [], "Sysmon (evento 2) en servidores críticos"],
+    ["Comando y control", "T1071.001", "C2 por web (Cobalt Strike, Sliver…)", "Inteligencia de amenazas + FortiGate", "", [], ""],
+    ["Comando y control", "T1071.004", "C2 por DNS", "Filtro DNS del FortiGate", "", [], ""],
+    ["Comando y control", "T1090.003", "Proxy multisalto (Tor)", "Lista de nodos Tor", "", [], ""],
+    ["Exfiltración", "T1048", "Exfiltración por otro protocolo", "Salidas grandes (FortiGate)", "", [], ""],
+    ["Exfiltración", "T1567", "Exfiltración a servicios web", "Subidas a la nube", "", [], ""],
+    ["Acceso inicial", "T1190", "Explotar un servicio expuesto", "IPS/WAF del FortiGate + exposición a CVE", "", [], ""],
+    ["Acceso inicial", "T1566", "Phishing", "Correo y filtro web", "", [], "Registros de Defender for Office / Exchange Online (licencia) o del filtro de correo"],
+    ["Acceso inicial", "T1078", "Cuentas válidas robadas", "Accesos anómalos, viaje imposible", "", [], ""],
+    ["Reconocimiento", "T1046", "Escaneo de servicios internos", "Barridos + señuelos", "", [], ""],
+    ["Reconocimiento", "T1595", "Escaneo desde internet", "FortiGate local-in", "", [], ""],
+    ["Impacto", "T1490", "Borrar copias de seguridad (ransomware)", "vssadmin, wbadmin", "win:process_creation", [4688], "Auditoría de creación de procesos con línea de comandos, o Sysmon"],
+    ["Impacto", "T1486", "Cifrado de datos (ransomware)", "Bitdefender + cambios masivos", "", [], ""],
+  ];
+
+  function reglasPorTecnica() {
+    const m = new Map();
+    for (const r of (V.sigma && V.sigma.reglas) || []) {
+      for (const t of r.tags || []) {
+        const x = t.match(/^attack\.(t\d{4}(?:\.\d{3})?)$/);
+        if (!x) continue;
+        const k = x[1].toUpperCase();
+        if (!m.has(k)) m.set(k, []);
+        m.get(k).push(r);
+      }
+    }
+    return m;
+  }
+
+  /** Filas del mapa con su estado: cubierta, reglas sin datos o sin cobertura. */
+  function calcular(est) {
+    const reglas = reglasPorTecnica();
+    const ids = new Set(), origenes = new Set();
+    for (const e of est.eventos || []) {
+      if (e.win) {
+        ids.add(Number(e.win.Id));
+        const log = String(e.win.Log || "").toLowerCase();
+        origenes.add(log === "security" ? "win:security" : log === "system" ? "win:system" : log.includes("powershell") ? "win:ps_script" : log.includes("defender") ? "win:windefend" : "");
+      }
+      if (e.fuente === "Linux") origenes.add("linux");
+    }
+    const vistas = new Map();
+    for (const d of est.detecciones || []) if (d.tecnica) vistas.set(d.tecnica, (vistas.get(d.tecnica) || 0) + 1);
+    return CAT.map(([cat, t, nombre, como, origen, evIds, falta]) => {
+      const propia = PROPIAS[t] || PROPIAS[t.split(".")[0]] || "";
+      const rs = reglas.get(t) || [];
+      // sin «origen»: la cubren el firewall, la inteligencia, el inventario o la exposición (ver «como»)
+      const conDatos = !origen ? true : (evIds.length ? evIds.some((i) => ids.has(i)) : origenes.has(origen));
+      let estado;
+      if (!origen) estado = propia || !falta ? "cubierta" : "sin";
+      else if ((propia || rs.length) && conDatos) estado = "cubierta";
+      else if (propia || rs.length) estado = "sin_datos";
+      else estado = "sin";
+      return { cat, t, nombre, como, origen, propia, reglas: rs.length, ejemplo: rs[0] ? rs[0].t : "", conDatos, estado, falta, vistas: vistas.get(t) || 0 };
+    });
+  }
+
+  const ESTADO = { cubierta: ["ok", "Cubierta"], sin_datos: ["s3", "Regla lista, faltan datos"], sin: ["s4", "Sin cobertura"] };
+
+  function render(el, est, esc) {
+    const filas = calcular(est);
+    const n = { cubierta: 0, sin_datos: 0, sin: 0 };
+    filas.forEach((f) => n[f.estado]++);
+    const pct = Math.round((100 * n.cubierta) / filas.length);
+    const faltas = [...new Set(filas.filter((f) => f.estado !== "cubierta" && f.falta).map((f) => f.falta))];
+    const porCat = {};
+    filas.forEach((f) => (porCat[f.cat] = porCat[f.cat] || []).push(f));
+    el.innerHTML = `
+      <div class="panel cob-cab"><h3>Cobertura MITRE ATT&CK <span class="muted" style="font-weight:400;font-size:12.5px">· qué ataques ve SAURON hoy</span></h3>
+        <div class="cob-res"><div class="cob-pct"><b>${pct}%</b><span>de ${filas.length} técnicas clave</span></div>
+          <span class="chip ok">${n.cubierta} cubiertas</span><span class="chip s3">${n.sin_datos} con regla lista pero sin datos</span><span class="chip s4">${n.sin} sin cobertura</span>
+          <span class="muted" style="font-size:12px">Fuentes: detectores propios, ${(V.sigma && V.sigma.reglas.length) || 0} reglas Sigma activas y los eventos que llegan hoy. Catálogo armado con las familias de ataque de las guías ofensivas públicas (p. ej. claude-red), traducidas a ATT&CK.</span></div>
+        ${faltas.length ? `<div class="cob-faltas"><b>Para cubrir lo que falta, en orden de impacto:</b><ol>${faltas.map((x) => `<li>${esc(x)} <span class="dim">(${filas.filter((f) => f.falta === x && f.estado !== "cubierta").length} técnica(s))</span></li>`).join("")}</ol></div>` : ""}
+      </div>
+      ${Object.entries(porCat).map(([cat, fs]) => `<div class="panel" style="margin-top:12px"><h3>${esc(cat)}</h3><table class="t cob-t"><tbody>
+        ${fs.map((f) => { const [cl, tx] = ESTADO[f.estado]; return `<tr><td class="mono" style="width:92px"><a href="https://attack.mitre.org/techniques/${f.t.replace(".", "/")}/" target="_blank" rel="noopener">${f.t}</a></td>
+          <td><b>${esc(f.nombre)}</b><div class="muted" style="font-size:12px">${esc(f.como)}</div></td>
+          <td style="font-size:12px">${f.propia ? `Detector: ${esc(f.propia)}<br>` : ""}${f.reglas ? `${f.reglas} regla(s) Sigma${f.ejemplo ? ` · p. ej. «${esc(f.ejemplo)}»` : ""}` : (!f.propia ? '<span class="dim">—</span>' : "")}${f.vistas ? `<br><b style="color:#ff9fa8">${f.vistas} detección(es) en la ventana</b>` : ""}</td>
+          <td style="width:210px"><span class="chip ${cl}">${tx}</span>${f.estado !== "cubierta" && f.falta ? `<div class="muted" style="font-size:11.5px;margin-top:3px">Falta: ${esc(f.falta)}</div>` : ""}</td></tr>`; }).join("")}
+      </tbody></table></div>`).join("")}`;
+  }
+
+  V.cobertura = { calcular, render, CAT, PROPIAS };
+})(typeof window !== "undefined" ? window : globalThis);
+
+</script>
 <script>/* js/correlacion.js */
 /* SAURON — correlación: detecciones -> incidentes con puntaje, paciente cero e historia. */
 (function (g) {
@@ -2463,6 +2674,8 @@ nav.tabs button.on { border-bottom-color: var(--accent); }
         { n: `Fuentes independientes que coinciden (${fuentes.length})`, v: Math.min(12, 3 * Math.max(0, fuentes.length - 1)) },
         { n: "Hay evidencia de compromiso (acceso logrado)", v: comp ? 8 : 0 },
       ];
+      // un señuelo no tiene falsos positivos: tocarlo o usar una credencial trampa es un ataque confirmado
+      if (dets.some((d) => d.detector === "senuelos")) partes.push({ n: "Tocó un señuelo o usó una credencial trampa (sin falsos positivos)", v: 30 });
       const score = Math.min(100, partes.reduce((a, p) => a + p.v, 0));
       // paciente cero
       let p0 = null, p0motivo = "";
@@ -3039,7 +3252,7 @@ nav.tabs button.on { border-bottom-color: var(--accent); }
   "use strict";
   const V = g.SAURON;
   const NOMBRES = { fortigate: "FortiGate", dc: "Controladores de dominio", ad: "Active Directory", linux: "Servidores Linux",
-    bitdefender: "Bitdefender", entra: "Entra ID", syslog: "Syslog", csirt: "CSIRT Nacional (ANCI)" };
+    bitdefender: "Bitdefender", entra: "Entra ID", syslog: "Syslog", csirt: "CSIRT Nacional (ANCI)", senuelos: "Señuelos" };
   const vivo = (V.vivo = {
     url: "", conectado: false, estado: null, seq: 0, inventario: null, nombres: null, error: "", activo: false,
     ultimoSondeo: 0, ultimosRegistros: 0, NOMBRES,
@@ -3092,7 +3305,7 @@ nav.tabs button.on { border-bottom-color: var(--accent); }
       const lector = V.LECTOR_POR_ID[g0.fmt];
       if (!lector) continue;
       const nombre = `En vivo · ${NOMBRES[g0.f] || g0.f}`;
-      const texto = g0.fmt === "windows" || g0.fmt === "inventario" ? JSON.stringify(g0.datos) : g0.datos.join("\n");
+      const texto = ["windows", "inventario", "senuelo"].includes(g0.fmt) ? JSON.stringify(g0.datos) : g0.datos.join("\n");
       let evs = [];
       try { evs = lector.leer(texto, nombre, { anio: new Date().getFullYear() }); } catch (e) { console.error("lector", g0.fmt, e); }
       for (const e of evs) { const s = g0.seqs[e.linea - 1]; if (s) e.linea = s; }
@@ -3346,6 +3559,7 @@ nav.tabs button.on { border-bottom-color: var(--accent); }
       iocInfo: ctxS.ioc_info || {},
       noEnlazar: juntar(cfgUsuario.noEnlazar, pistas.noEnlazar), dnsInternos: juntar(cfgUsuario.dnsInternos, pistas.dnsInternos),
       destinosConfiables: juntar(cfgUsuario.destinosConfiables, pistas.destinosConfiables),
+      cuentasTrampa: juntar(cfgUsuario.cuentasTrampa, pistas.cuentasTrampa),
       ioc: [ioc, ...(ctxS.ioc || [])].join("\n"), vtResultados: V.vt.resultados, vtVigilancia: V.vt.vigilancia,
       vtArchivos: est.archivos.filter((a) => a.lector === "archivo").map((a) => ({ nombre: a.nombre, sha256: a.sha256, ts: a.cargado })),
     }));
@@ -3383,6 +3597,7 @@ nav.tabs button.on { border-bottom-color: var(--accent); }
     if (t === "postura") renderPostura();
     if (t === "anci") renderAnci();
     if (t === "defensa") renderDefensa();
+    if (t === "cobertura") V.cobertura.render($("#t-cobertura"), est, esc);
     if (t === "eventos") renderEventos();
     $("#novedades").classList.add("oculto");
     window.scrollTo(0, 0);
@@ -3407,6 +3622,7 @@ nav.tabs button.on { border-bottom-color: var(--accent); }
     if (est.tab === "vivo") renderVivo();
     if (est.tab === "postura") renderPostura();
     if (est.tab === "anci" && !enVivo) renderAnci();
+    if (est.tab === "cobertura" && !enVivo) V.cobertura.render($("#t-cobertura"), est, esc);
     pintarBadgeAnci();
     pintarVivo();
     pintarEstadoVT();
@@ -4821,7 +5037,7 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
   }
 
   // ================================================================== tiempo real
-  const COLOR_FUENTE = { fortigate: "#e8743b", dc: "#f2777f", ad: "#c7a3d6", linux: "#8cc7a8", bitdefender: "#d9a441", entra: "#9db4cc", syslog: "#a8a0a8", csirt: "#ff8a5c" };
+  const COLOR_FUENTE = { fortigate: "#e8743b", dc: "#f2777f", ad: "#c7a3d6", linux: "#8cc7a8", bitdefender: "#d9a441", entra: "#9db4cc", syslog: "#a8a0a8", csirt: "#ff8a5c", senuelos: "#e2c044" };
   const ventanaVivo = () => Number(cfgUsuario.ventanaVivoH) || 6;
   const hace = (ms) => { const s = Math.round((Date.now() - ms) / 1000); return s < 60 ? `hace ${s} s` : s < 3600 ? `hace ${Math.round(s / 60)} min` : `hace ${Math.round(s / 3600)} h`; };
   function alLlegarEventos(lotes) {

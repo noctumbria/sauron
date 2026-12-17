@@ -62,6 +62,16 @@ Es la misma arquitectura de los SOC comerciales: **un colector instalado** cerca
   - **Ataque confirmado:** «Escalado» o «Contenido» guardan sus IP, dominios y hashes en la memoria de amenazas, que se vigila siempre.
   - **Precisión:** se mide según tu triage.
 
+## Señuelos y cobertura ATT&CK (1.6)
+
+**Señuelos (deception, al estilo de TraceBit).** `herramientas/sauron_senuelo.py` monta servicios trampa en el servidor de SAURON: FTP, Telnet, SMB, SQL Server, MySQL, RDP, VNC y un panel web de respaldos. Ningún usuario ni sistema legítimo los usa, así que cualquier contacto es reconocimiento o un ataque, **sin falsos positivos**.
+- **Trampa de tiempo (tarpit):** las conexiones quedan abiertas recibiendo un byte cada 10 s, y el panel web ofrece un laberinto infinito de páginas lentas. Un escáner o un agente de IA automatizado queda pegado mientras SAURON avisa.
+- **Credenciales trampa:** el panel deja ver un archivo de respaldo con cuentas que no existen (`consola.cuentasTrampa`). Si alguien las usa después contra el dominio, la VPN, Linux o Microsoft 365, el detector `senuelos` lo marca como crítico.
+- **Privacidad:** las contraseñas que escribe el atacante no se guardan; solo el usuario y el largo.
+- **Severidad:** un toque a un señuelo suma 30 puntos al incidente, así que queda crítico.
+
+**Cobertura MITRE ATT&CK** (pestaña nueva, `js/cobertura.js`). Toma un catálogo de técnicas clave armado con las familias de las guías ofensivas públicas (Active Directory, credenciales, movimiento lateral, persistencia, evasión, C2, exfiltración, impacto) y cruza cada técnica con los detectores propios, las reglas Sigma activas y los eventos que llegan hoy. Dice qué está cubierto, qué tiene regla pero no datos y qué no se ve, con la auditoría o fuente concreta que hace falta.
+
 ## Salud propia y resumen diario (1.5)
 
 `herramientas/sauron_salud.py` cubre dos cosas:
@@ -210,6 +220,7 @@ python herramientas/sauron_servicio.py --probar
 
 ## Versiones
 
+- **1.6.0 (17-12-2026):** señuelos (servicios y credenciales trampa con tarpit para agentes de IA) y mapa de cobertura MITRE ATT&CK.
 - **1.5.0 (17-12-2026):** salud propia (avisos si algo de SAURON falla y cuando se recupera) y resumen diario en Teams. 1.4.1–1.4.4: PowerShell Remoting para leer los DC con una cuenta de solo lectura; aislamiento por el módulo Incidents de GravityZone.
 - **1.4.0 (17-12-2026):** SAURON corre en un servidor con Docker. AD por LDAPS, syslog del firewall desde archivo con filtro de entrada, vigilante de reinicio, y lista de equipos que nunca se bloquean.
 - **1.3.0 (17-12-2026):** exposición real a cada alerta del CSIRT: versión instalada frente a la versión que corrige (tracker de Debian y MSRC), equipo por equipo y con la acción a tomar.
