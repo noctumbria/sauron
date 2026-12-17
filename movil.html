@@ -176,9 +176,10 @@ $("#hoja").addEventListener("click", (e) => { if (e.target.id === "hoja") cerrar
 
 async function triage(id, tipo) {
   const i = (D.incidentes || []).find((x) => x.id === id); if (!i) return;
+  if (tipo === "fp" && (i.detecciones || []).every((d) => d.detector === "senuelos")) return toast("Los señuelos no se silencian: tocar una trampa siempre es un ataque. Si fue una prueba, ignora el incidente.", 6000);
   if (!confirm(tipo === "fp" ? "¿Marcar como «no es amenaza»? SAURON dejará de alertar por estas detecciones." : "¿Confirmar que es un ataque? Sus indicadores pasan a la memoria de amenazas.")) return;
   try {
-    if (tipo === "fp") { for (const d of i.detecciones || []) await post("/api/aprendizaje", { op: "suprimir", firma: d.firma, ejemplo: d.titulo, motivo: "Falso positivo (desde el teléfono)" }); }
+    if (tipo === "fp") { for (const d of (i.detecciones || []).filter((x) => x.detector !== "senuelos")) await post("/api/aprendizaje", { op: "suprimir", firma: d.firma, ejemplo: d.titulo, motivo: "Falso positivo (desde el teléfono)" }); }
     else { await post("/api/aprendizaje", { op: "confirmar", incidente: id, motivo: "Ataque confirmado (desde el teléfono)", iocs: (i.detecciones || []).flatMap((d) => d.entidades || []).filter((e) => e.t === "ip" || e.t === "dominio") }); }
     await post("/api/aprendizaje", { op: "triage", id, estado: tipo === "fp" ? "falso_positivo" : "confirmado" });
     toast(tipo === "fp" ? "Listo: SAURON aprendió que no es amenaza." : "Listo: ataque confirmado y guardado en la memoria."); cerrarHoja(); cargar(true);

@@ -958,6 +958,8 @@ class Defensa(threading.Thread):
         with self.lock:
             a = self.aprendizaje
             if op == "suprimir":
+                if str(datos.get("firma", "")).startswith("senuelos|"):
+                    return {"ok": False, "error": "los señuelos no se silencian: tocar una trampa siempre es un ataque (si fue una prueba, ignora el incidente)"}
                 if not any(s["firma"] == datos["firma"] for s in a["supresiones"]):
                     a["supresiones"].append({"firma": datos["firma"], "ejemplo": datos.get("ejemplo", "")[:200], "motivo": datos.get("motivo", "Falso positivo"), "ts": ahora()})
             elif op == "quitar":
