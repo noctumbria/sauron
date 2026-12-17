@@ -903,8 +903,50 @@
   }
   const fechaCorta = (ts) => fmtFecha(ts * 1000).slice(0, 10);
   const chipCVSS = (v) => (v == null ? "" : `<span class="chip s${v >= 9 ? 4 : v >= 7 ? 3 : v >= 4 ? 2 : 1}">CVSS ${v.toFixed(1)}</span>`);
+  // ------------------------------------------------------------------ exposición real (versión instalada vs. versión que corrige)
+  const EXP_EST = {
+    vulnerable: ["s4", "Vulnerable"], sin_parche: ["s4", "Sin parche posible"], reiniciar: ["s3", "Falta reiniciar"],
+    sin_dato: ["", "Sin dato"], protegido: ["ok", "Protegido"],
+  };
+  const exposicion = (cod) => { const x = V.vivo.inventario && V.vivo.inventario.exposicion; return x && x.alertas ? x.alertas[cod] : null; };
+  /** Resumen de una línea: cuántos equipos están realmente expuestos con la versión que tienen. */
+  function resumenExposicion(x) {
+    if (!x) return "";
+    const c = x.cuenta || {}, p = x.pcs;
+    const partes = [];
+    if (c.vulnerable) partes.push(`<span class="chip s4">${c.vulnerable} vulnerable${c.vulnerable === 1 ? "" : "s"}</span>`);
+    if (c.sin_parche) partes.push(`<span class="chip s4">${c.sin_parche} sin parche posible</span>`);
+    if (c.reiniciar) partes.push(`<span class="chip s3">${c.reiniciar} por reiniciar</span>`);
+    if (c.protegido) partes.push(`<span class="chip ok">${c.protegido} protegido${c.protegido === 1 ? "" : "s"}</span>`);
+    if (p && p.atrasados.length) partes.push(`<span class="chip s3" title="Según la última versión que cada PC informó a Entra ID (puede ir unos días atrasada)">PC: ${p.atrasados.length} atrasados</span>`);
+    if (p && p.sin_soporte.length) partes.push(`<span class="chip s4" title="Versiones de Windows que ya no reciben parches">PC: ${p.sin_soporte.length} sin soporte</span>`);
+    if (!partes.length) partes.push(`<span class="chip">sin datos de versión para comparar</span>`);
+    const estado = x.estado === "expuesto" ? `<b style="color:#ff9fa8">Expuestos</b>` : x.estado === "protegido" ? `<b style="color:#8fd19e">Protegidos</b>` : `<b class="muted">Sin dato</b>`;
+    return `<div class="aa-exp"><b>Exposición real:</b> ${estado} ${partes.join(" ")}</div>`;
+  }
+  /** Detalle: equipo por equipo, qué versión tenemos, cuál corrige y qué hacer. */
+  function htmlExposicion(x) {
+    if (!x) return "";
+    const ocultar = (n) => (priv.activo && /-(NB|NT|PC)\b|^DESKTOP-/i.test(n) ? "•••" : esc(n));
+    const orden = { vulnerable: 0, sin_parche: 1, reiniciar: 2, sin_dato: 3, protegido: 4 };
+    const items = [...(x.items || [])].sort((a, b) => orden[a.estado] - orden[b.estado] || a.equipo.localeCompare(b.equipo));
+    const p = x.pcs;
+    const lista = (arr) => (priv.activo ? `<span class="dim">${arr.length} equipo(s) · nombres ocultos por la privacidad</span>` : arr.slice(0, 60).map((n) => `<span>${esc(n)}</span>`).join("") + (arr.length > 60 ? `<span class="dim">… y ${arr.length - 60} más</span>` : ""));
+    return `<div class="aa-sec"><h5>¿Estamos expuestos? · versión instalada frente a la versión que corrige</h5>
+      ${items.length ? `<table class="t exp-t"><thead><tr><th>Equipo</th><th>Componente</th><th>Tenemos</th><th>Corrige</th><th>Estado</th></tr></thead><tbody>
+        ${items.map((i) => { const [cl, tx] = EXP_EST[i.estado] || ["", i.estado]; return `<tr><td><b>${ocultar(i.equipo)}</b>${i.cves && i.cves.length ? `<div class="dim mono" style="font-size:11px">${esc(i.cves.slice(0, 3).join(" "))}${i.cves.length > 3 ? " …" : ""}</div>` : ""}</td><td>${esc(i.componente)}</td><td class="mono">${esc(i.tenemos || "—")}</td><td class="mono">${esc(i.corrige || "—")}</td><td><span class="chip ${cl}">${tx}</span>${i.nota ? `<div class="muted" style="font-size:11.5px;margin-top:3px">${esc(i.nota)}</div>` : ""}</td></tr>`; }).join("")}</tbody></table>` : ""}
+      ${p ? `<div class="exp-pcs"><b>PC del dominio (${fmtNum(p.total)} activos en 30 días)</b> <span class="muted">· última versión que cada uno informó a Entra ID; puede ir unos días atrasada</span>
+        <div class="exp-pcs-n"><span class="chip ok">${fmtNum(p.al_dia)} al día</span><span class="chip s3">${fmtNum(p.atrasados.length)} atrasados</span><span class="chip s4">${fmtNum(p.sin_soporte.length)} sin soporte</span><span class="chip">${fmtNum(p.sin_dato)} sin dato en Entra</span></div>
+        ${Object.keys(p.porque || {}).length ? `<div class="muted" style="font-size:12px">Sin soporte: ${esc(Object.entries(p.porque).map(([k, n]) => `${k} (${n})`).join(", "))}</div>` : ""}
+        ${p.requerida && Object.keys(p.requerida).length ? `<details><summary class="muted">Versión que corrige, por versión de Windows</summary><table class="t"><tbody>${Object.entries(p.requerida).map(([k, v]) => `<tr><td>${esc(k)}</td><td class="mono">${esc(v)}</td></tr>`).join("")}</tbody></table></details>` : ""}
+        ${p.sin_soporte.length ? `<details><summary class="muted">Ver los ${p.sin_soporte.length} sin soporte</summary><div class="objs">${lista(p.sin_soporte)}</div></details>` : ""}
+        ${p.atrasados.length ? `<details><summary class="muted">Ver los ${p.atrasados.length} atrasados</summary><div class="objs">${lista(p.atrasados)}</div></details>` : ""}</div>` : ""}
+      ${(x.acciones || []).length ? `<div class="exp-acc"><h5>Qué hacer</h5><ol>${x.acciones.map((t) => `<li>${priv.activo ? esc(t).replace(/\b[A-Z0-9]+-(NB|NT|PC)\b/g, "•••") : esc(t)}</li>`).join("")}</ol></div>` : ""}
+      <div class="dim" style="font-size:11.5px">Fuentes: tracker de seguridad de Debian (Linux) · boletín CVRF del MSRC de Microsoft (Windows, .NET y SQL Server) · lectura por WinRM de cada servidor · Entra ID (PC). Calculado ${x.calculado ? hace(x.calculado * 1000) : "—"}.</div></div>`;
+  }
   function htmlAlerta(a, abierta) {
     const est0 = estAnci(a.cod);
+    const ex = exposicion(a.cod);
     const activos = (x) => priv.activo ? `<span class="dim">${fmtNum(x.n)} activo(s) · nombres ocultos por la privacidad</span>` : x.activos.map((n) => /^[A-Za-z0-9][\w.-]*$/.test(n) ? `<span class="fg-link" ${fgAttr("host", n.toLowerCase())}>${esc(n)}</span>` : `<span>${esc(n)}</span>`).join("") + (x.n > x.activos.length ? `<span class="dim">… y ${fmtNum(x.n - x.activos.length)} más</span>` : "");
     return `<div class="alerta-anci ${a.afecta.length ? "nos" : ""} ${["Parchado", "No aplica"].includes(est0) ? "cerrada" : ""}" data-cod="${esc(a.cod)}">
       <div class="aa-cab">
@@ -916,8 +958,11 @@
       </div>
       ${a.afecta.length ? `<div class="aa-nos"><b>Nos afecta:</b> ${a.afecta.map((x) => `<span class="chip s3" title="${esc(x.nivel === "instalado" ? "Instalado en el servidor (versión real)" : x.nivel === "específico" ? "Versión exacta del sistema operativo en el AD" : x.nivel === "declarado" ? "Declarada en la configuración" : "Familia de producto que usamos")}">${esc(x.tec)} · ${fmtNum(x.n)}</span>`).join(" ")}</div>`
         : a.tipo === "Vulnerabilidad" ? `<div class="aa-nos dim">No calza con nada del inventario (sistemas del AD, FortiGate, software de los Linux, Bitdefender, Microsoft 365 ni lo declarado).</div>` : ""}
+      ${a.afecta.length ? resumenExposicion(ex) : ""}
+      ${ex && ex.estado === "expuesto" && ["Parchado", "No aplica"].includes(est0) ? `<div class="aa-aviso">Está marcada como «${esc(est0)}», pero SAURON ve equipos todavía expuestos con la versión que tienen. Revisa el detalle.</div>` : ""}
       ${(a.resumen || "").replace(/^[\]>\s]+|[\s\]>]+$/g, "") ? `<div class="aa-res muted">${esc(a.resumen.replace(/^[\]>\s]+|[\s\]>]+$/g, ""))}</div>` : ""}
       <details ${abierta ? "open" : ""}><summary>Detalle${a.n_cves ? ` · ${fmtNum(a.n_cves)} CVE` : ""}${(a.productos || []).length ? ` · ${(a.productos || []).length} producto(s)` : ""}</summary>
+        ${a.afecta.length ? htmlExposicion(ex) : ""}
         ${a.afecta.length ? `<div class="aa-sec"><h5>Nuestros activos afectados</h5>${a.afecta.map((x) => `<div class="aa-act"><b>${esc(x.tec)}</b><div class="objs">${activos(x)}</div></div>`).join("")}
           ${a.afecta.some((x) => /forti/i.test(x.tec)) && anci().fortios ? `<div class="muted" style="font-size:12px">Nuestro FortiGate tiene FortiOS <b>${esc(anci().fortios)}</b>: compárala con las versiones afectadas.</div>` : ""}</div>` : ""}
         ${(a.productos || []).length ? `<div class="aa-sec"><h5>Productos y versiones afectadas</h5><table class="t"><tbody>${a.productos.slice(0, 40).map((p) => `<tr><td>${esc(p.p)}</td><td class="muted" style="font-size:12px">${esc(p.v || "")}</td></tr>`).join("")}</tbody></table>${a.productos.length > 40 ? `<div class="dim" style="font-size:12px;padding:4px 10px">… y ${a.productos.length - 40} más en la alerta original</div>` : ""}</div>` : ""}

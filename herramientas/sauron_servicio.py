@@ -44,9 +44,10 @@ from xml.etree import ElementTree as ET
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sauron_defensa
-import sauron_sigma  # noqa: E402  (inteligencia de IP, avisos, agentes de defensa y aprendizaje)
+import sauron_sigma
+import sauron_exposicion  # noqa: E402  (inteligencia de IP, avisos, agentes de defensa y aprendizaje)
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 CASA = os.path.join(os.path.expanduser("~"), ".sauron")
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ORIGENES_BASE = ["https://noctumbria.github.io", "null", "http://127.0.0.1", "http://localhost"]
@@ -915,8 +916,10 @@ class Linux(Fuente):
 
     def leer_paquetes(self):
         """Software instalado en cada servidor (dpkg o rpm, sin sudo): sirve para cruzar las alertas del CSIRT con versiones reales."""
-        cmd_rem = ("grep -h '^PRETTY_NAME=' /etc/os-release 2>/dev/null; echo '--'; "
-                   "dpkg-query -W -f='${Package}\\t${Version}\\n' 2>/dev/null || rpm -qa --qf '%{NAME}\\t%{VERSION}\\n' 2>/dev/null")
+        # versión real de cada paquete, su paquete fuente (para el tracker de seguridad de Debian) y el kernel EN USO
+        cmd_rem = ("grep -h '^PRETTY_NAME=\\|^VERSION_CODENAME=' /etc/os-release 2>/dev/null; echo \"KERNEL=$(uname -r)|$(uname -v)\"; "
+                   "[ -f /var/run/reboot-required ] && echo REINICIO=1; echo '--'; "
+                   "dpkg-query -W -f='${Package}\\t${Version}\\t${source:Package}\\t${db:Status-Abbrev}\\n' 2>/dev/null || rpm -qa --qf '%{NAME}\\t%{VERSION}\\n' 2>/dev/null")
         inv = self.srv.fichas.setdefault("linux_paquetes", {})
         for s in self.cfg["servidores"]:
             cmd = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=accept-new", "-p", str(s.get("puerto", 22)),
@@ -924,14 +927,23 @@ class Linux(Fuente):
             try:
                 r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90, creationflags=SIN_VENTANA)
                 cab, _, cuerpo = r.stdout.partition("--")
-                pk = {}
+                pk, src = {}, {}
                 for l in cuerpo.splitlines():
-                    if "\t" in l:
-                        n, v = l.split("\t", 1)
-                        pk[n.strip()] = v.strip()
+                    c = l.split("\t")
+                    if len(c) >= 2 and c[0].strip():
+                        if len(c) >= 4 and not c[3].startswith("ii"):
+                            continue  # solo lo instalado
+                        pk[c[0].strip()] = c[1].strip()
+                        fuente = (c[2].strip().split(" ")[0] if len(c) >= 3 and c[2].strip() else c[0].strip())
+                        src.setdefault(fuente, c[1].strip())
                 if pk:
                     so = re.search(r'PRETTY_NAME="?([^"\n]+)', cab)
-                    inv[s.get("nombre") or s["host"]] = {"ip": s["host"], "so": so.group(1) if so else "", "pk": pk, "leido": ahora()}
+                    cn = re.search(r'VERSION_CODENAME="?(\w+)', cab)
+                    kn = re.search(r'KERNEL=([^|\n]*)\|([^\n]*)', cab)
+                    kv = re.search(r"Debian (\S+)", kn.group(2)) if kn else None
+                    inv[s.get("nombre") or s["host"]] = {"ip": s["host"], "so": so.group(1) if so else "", "pk": pk, "src": src, "leido": ahora(),
+                                                         "codename": cn.group(1) if cn else "", "kernel": kn.group(1) if kn else "",
+                                                         "kernel_version": kv.group(1) if kv else "", "reinicio": "REINICIO=1" in cab}
             except Exception as e:
                 log(f"Linux: no se pudo leer el software de {s.get('nombre') or s['host']} ({e})")
 
@@ -1827,6 +1839,9 @@ class Servicio:
         sauron_sigma.log = log
         sc = cfg.get("sigma") or {}
         self.sigma = sauron_sigma.ReglasSigma(self, sc, CASA) if sc.get("activo", True) else None
+        sauron_exposicion.log = log
+        ec = cfg.get("exposicion") or {}
+        self.exposicion = sauron_exposicion.Exposicion(self, ec, CASA, ps_por_stdin) if ec.get("activo", True) else None
 
     def estado(self):
         return {"ok": True, "version": VERSION, "equipo": socket.gethostname(), "desde": self.inicio, "seq": self.flujo.seq,
@@ -2014,6 +2029,8 @@ def main():
     srv.defensa.start()
     if srv.sigma:
         srv.sigma.start()
+    if srv.exposicion:
+        srv.exposicion.start()
 
     def guardar_periodico():  # la tarea programada se detiene sin aviso: se guarda cada 2 min
         while True:

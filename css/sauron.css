@@ -529,3 +529,14 @@ nav.tabs button.on { border-bottom-color: var(--accent); }
 .sigma-orig { display: flex; gap: 6px; flex-wrap: wrap; }
 .sigma-top { padding: 0 16px 8px; }
 .sigma-nota { margin: 0 16px 14px; padding: 8px 10px; border-left: 3px solid #c93040; background: rgba(201,48,64,.08); font-size: 12.5px; border-radius: 0 6px 6px 0; }
+
+/* ---------- exposición real a las alertas */
+.chip.ok { background: rgba(80,170,110,.14); border-color: rgba(80,170,110,.5); color: #8fd19e; }
+.aa-exp { margin: 6px 0 2px; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; font-size: 13px; }
+.aa-aviso { margin: 6px 0; padding: 6px 10px; border-left: 3px solid #e0a030; background: rgba(224,160,48,.10); font-size: 12.5px; border-radius: 0 6px 6px 0; }
+.exp-t td { vertical-align: top; font-size: 12.5px; }
+.exp-t th { font-size: 11.5px; text-align: left; }
+.exp-pcs { margin: 10px 0; display: grid; gap: 6px; }
+.exp-pcs-n { display: flex; gap: 6px; flex-wrap: wrap; }
+.exp-acc ol { margin: 4px 0 8px 18px; padding: 0; font-size: 12.5px; display: grid; gap: 3px; }
+.exp-t thead th { position: static; }

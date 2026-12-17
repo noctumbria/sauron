@@ -107,6 +107,21 @@ SAURON evalúa las reglas de [SigmaHQ](https://github.com/SigmaHQ/sigma), el est
 - **Defensa:** una regla Sigma sube el puntaje del incidente y los avisos, pero sola no activa a los agentes de bloqueo.
 - **Licencia:** las reglas son de sus autores, bajo la Detection Rule License (DRL) 1.1. SAURON las descarga y muestra su autoría; no las redistribuye en este repositorio.
 
+## Exposición real a las alertas del CSIRT (1.3)
+
+El cruce del CSIRT dice «este producto lo tenemos». `herramientas/sauron_exposicion.py` responde lo que importa: con la versión que tenemos, ¿estamos expuestos?, ¿en qué equipos? y ¿qué hay que hacer?
+
+| Dónde | Versión que tenemos | Versión que corrige |
+|---|---|---|
+| Servidores Linux (Debian) | Paquetes instalados (dpkg) y **kernel en uso** (uname) | [Tracker de seguridad de Debian](https://security-tracker.debian.org/), por CVE y por versión de Debian |
+| Servidores Windows | Build y revisión, .NET (mscorlib), SQL Server y reinicio pendiente, por WinRM | Boletín CVRF del [MSRC](https://api.msrc.microsoft.com/cvrf/v3.0/) del mes |
+| PC | Última versión informada a Entra ID (`Device.Read.All`); puede ir unos días atrasada | Boletín CVRF del MSRC |
+
+- **Estados:** vulnerable, sin parche posible (Microsoft ya no lo publica para esa versión), falta reiniciar, protegido y sin dato.
+- **Qué hacer:** cada alerta trae la acción concreta por equipo: el paquete o la KB a instalar, si hay que reiniciar, o la migración cuando no existe parche.
+- **Windows 10 sin ESU:** si la revisión no pasó de la última actualización gratuita (19045.6466), el equipo no recibe parches desde octubre de 2025.
+- Se recalcula cada hora y apenas llega una alerta nueva. Las credenciales son las de `fuentes.dc`; si un equipo las rechaza, no se reintenta en 24 h.
+
 ## Lo que detecta
 
 - **Credenciales:** fuerza bruta, password spraying, bombardeo MFA, contraseña errónea repetida (por ejemplo, una clave vieja guardada en un servicio) y acceso exitoso justo después.
@@ -162,6 +177,7 @@ python herramientas/sauron_servicio.py --probar
 
 ## Versiones
 
+- **1.3.0 (17-12-2026):** exposición real a cada alerta del CSIRT: versión instalada frente a la versión que corrige (tracker de Debian y MSRC), equipo por equipo y con la acción a tomar.
 - **1.2.0 (17-12-2026):** reglas Sigma de la comunidad (unas 1.500 activas), evaluadas en la consola y en el motor 24/7. El colector de los DC lee también PowerShell, Defender y los campos que piden las reglas, ahora en segundos.
 - **1.1.0 (15-12-2026):** motor 24/7, agentes de ciberdefensa con simulación y resguardos, avisos a Teams, nombre y reputación de cada IP externa, aprendizaje por triage.
 - **1.0.0 (15-12-2026):** primera versión oficial. Separa la edición OFICIAL (datos reales) de la BETA (demostración). Incluye el monitoreo en vivo de 7 fuentes, la postura, las alertas del CSIRT Nacional cruzadas con el inventario y el catálogo KEV, el buscador, las fichas de entidades y la identificación de equipos por IP.

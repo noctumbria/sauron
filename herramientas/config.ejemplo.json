@@ -194,5 +194,10 @@
     ],
     "cada_h": 24,
     "excluir": []
+  },
+  "exposicion": {
+    "_nota": "Cruza cada alerta del CSIRT con la versión real: tracker de seguridad de Debian, boletín CVRF del MSRC, WinRM a los servidores (credencial de fuentes.dc) y Entra ID (Device.Read.All).",
+    "activo": true,
+    "cada_min": 60
   }
 }
