@@ -49,7 +49,7 @@ import sauron_exposicion
 import sauron_salud
 import sauron_auth  # noqa: E402  (inteligencia de IP, avisos, agentes de defensa y aprendizaje)
 
-VERSION = "1.8.0"
+VERSION = "1.8.1"
 CASA = os.path.join(os.path.expanduser("~"), ".sauron")
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ORIGENES_BASE = ["https://noctumbria.github.io", "null", "http://127.0.0.1", "http://localhost"]
@@ -2082,7 +2082,7 @@ def crear_manejador(srv, origenes, hosts=("127.0.0.1", "localhost")):
                  "/icono.svg": ("img/icono.svg", "image/svg+xml"),
                  "/movil": ("movil.html", "text/html; charset=utf-8"), "/movil/": ("movil.html", "text/html; charset=utf-8"),
                  "/manifest-movil.webmanifest": ("manifest-movil.webmanifest", "application/manifest+json"),
-                 "/apple-touch-icon.png": ("img/icono-192.png", "image/png"), "/favicon.ico": ("img/sauron.ico", "image/x-icon")}
+                 "/apple-touch-icon.png": ("img/apple-touch-icon.png", "image/png"), "/favicon.ico": ("img/sauron.ico", "image/x-icon")}
 
     class M(BaseHTTPRequestHandler):
         server_version = f"sauron/{VERSION}"

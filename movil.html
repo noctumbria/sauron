@@ -18,7 +18,10 @@
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; background: var(--bg); color: var(--txt); font: 15px/1.4 -apple-system, "SF Pro Text", "Segoe UI", Roboto, sans-serif; }
 header { position: sticky; top: 0; z-index: 5; padding: calc(var(--safe-t) + 10px) 16px 10px; background: linear-gradient(#1a0d0e, #120a0b); border-bottom: 1px solid var(--borde); display: flex; align-items: center; gap: 10px; }
-header .ojo { width: 30px; height: 30px; border-radius: 50%; background: radial-gradient(circle at 50% 50%, #ffd27a 0 18%, #e5484d 19% 45%, #3b0a0f 46%); box-shadow: 0 0 14px #c9304088; }
+header .ojo { width: 40px; height: 40px; flex: 0 0 auto; filter: drop-shadow(0 0 7px #e8443f88); }
+header .ojo .iris { animation: latido 3.2s ease-in-out infinite; transform-origin: 16px 16px; }
+@keyframes latido { 0%, 100% { opacity: 1; } 50% { opacity: .78; } }
+@media (prefers-reduced-motion: reduce) { header .ojo .iris { animation: none; } }
 header b { letter-spacing: .25em; font-size: 15px; }
 header .sub { font-size: 11.5px; color: var(--muted); }
 header .estado { margin-left: auto; font-size: 11.5px; padding: 4px 9px; border-radius: 99px; border: 1px solid var(--borde); color: var(--muted); white-space: nowrap; }
@@ -62,7 +65,7 @@ a { color: var(--rojo2); }
 </head>
 <body>
 <header>
-  <div class="ojo" aria-hidden="true"></div>
+  <svg class="ojo" viewBox="0 0 32 32" aria-hidden="true"><defs><radialGradient id="ir" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#ffb36b"/><stop offset=".45" stop-color="#e8443f"/><stop offset="1" stop-color="#7d1420"/></radialGradient></defs><path d="M3 16C8.5 8.5 23.5 8.5 29 16 23.5 23.5 8.5 23.5 3 16Z" fill="#200a0d" stroke="#f2777f" stroke-width="1.2"/><circle class="iris" cx="16" cy="16" r="5.4" fill="url(#ir)"/><ellipse cx="16" cy="16" rx="1.1" ry="4.8" fill="#0d0809"/></svg>
   <div><b>SAURON</b><div class="sub">Móvil · OFICIAL</div></div>
   <div class="estado" id="estado">conectando…</div>
 </header>
