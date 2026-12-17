@@ -49,7 +49,7 @@ import sauron_exposicion
 import sauron_salud
 import sauron_auth  # noqa: E402  (inteligencia de IP, avisos, agentes de defensa y aprendizaje)
 
-VERSION = "1.8.1"
+VERSION = "1.8.2"
 CASA = os.path.join(os.path.expanduser("~"), ".sauron")
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ORIGENES_BASE = ["https://noctumbria.github.io", "null", "http://127.0.0.1", "http://localhost"]
@@ -930,6 +930,29 @@ class ActiveDirectory(Fuente):
 
 
 # ---------------------------------------------------------------------- Linux (SSH + journalctl)
+_FUENTES_DEB = [(r"^linux-(image|headers|modules|kbuild|compiler)", "linux"), (r"^openssh-|^ssh$", "openssh"), (r"^libssl|^openssl", "openssl"),
+                (r"^(?:libapache2-mod-)?(php\d+\.\d+)", r"\1"), (r"^libc6|^libc-|^locales$", "glibc"), (r"^libsystemd|^libudev|^udev$|^systemd", "systemd"),
+                (r"^nginx", "nginx"), (r"^apache2|^libapache2-mod-", "apache2"), (r"^libcurl|^curl$", "curl"), (r"^libxml2", "libxml2"),
+                (r"^(openjdk-\d+)", r"\1"), (r"^(?:lib)?(python3\.\d+)", r"\1"), (r"^git(-man)?$", "git"), (r"^bind9|^dnsutils$", "bind9"),
+                (r"^libexpat", "expat"), (r"^libgnutls", "gnutls28"), (r"^zlib1g", "zlib"), (r"^libsqlite3|^sqlite3$", "sqlite3"),
+                (r"^libpam", "pam"), (r"^(postgresql-\d+)", r"\1"), (r"^mariadb", "mariadb"), (r"^libnss3", "nss"), (r"^liblzma|^xz-utils", "xz-utils"),
+                (r"^libkrb5|^libgssapi-krb5|^libk5crypto|^krb5", "krb5"), (r"^libldap", "openldap"), (r"^libsasl2", "cyrus-sasl2"),
+                (r"^vim", "vim"), (r"^libmount|^libblkid|^libuuid|^libsmartcols|^util-linux|^mount$|^bsdutils$|^fdisk$", "util-linux"),
+                (r"^libpcre2", "pcre2"), (r"^libtiff", "tiff"), (r"^libpng16", "libpng1.6"), (r"^libjpeg62-turbo", "libjpeg-turbo"),
+                (r"^libssh2", "libssh2"), (r"^libssh-", "libssh"), (r"^samba|^libsmbclient|^libwbclient", "samba"), (r"^libgcrypt", "libgcrypt20"),
+                (r"^libgnutls", "gnutls28"), (r"^libtasn1", "libtasn1-6"), (r"^libnghttp2", "nghttp2"), (r"^libsnmp|^snmp", "net-snmp"),
+                (r"^libcap2", "libcap2"), (r"^libgd3", "libgd2"), (r"^libzstd", "libzstd"), (r"^libbz2|^bzip2$", "bzip2")]
+
+
+def fuente_debian(paquete):
+    """Paquete fuente de Debian de un paquete binario, aproximado (dpkg-query -W sin formato no lo entrega)."""
+    for patron, fuente in _FUENTES_DEB:
+        m = re.match(patron, paquete)
+        if m:
+            return m.expand(fuente) if "\\" in fuente else fuente
+    return paquete
+
+
 class Linux(Fuente):
     nombre = "Servidores Linux"
 
@@ -937,7 +960,8 @@ class Linux(Fuente):
         self.desde = {s["host"] + ":" + str(s.get("puerto", 22)): ahora() - float(self.cfg.get("historia_min", 60)) * 60 for s in self.cfg["servidores"]}
         self.vistos = collections.OrderedDict()
         # El propio colector deja huellas (login SSH + sudo journalctl): se filtran para que SAURON no se detecte a sí mismo
-        mi_ip = ip_local(self.cfg["servidores"][0]["host"])
+        mi_ip = self.cfg.get("ip_origen") or ip_local(self.cfg["servidores"][0]["host"])
+        self.restringido = bool(self.cfg.get("restringido"))
         u = re.escape(self.cfg["usuario"])
         self.ruido = re.compile(r"COMMAND=\S*journalctl|" + (re.escape(f"from {mi_ip} ") + "|" + re.escape(f"{mi_ip} port") + "|" if mi_ip else "")
                                 + rf"session (opened|closed) for user ({u}|root)\b.*by {u}\(|session (opened|closed) for user {u}\b"
@@ -949,10 +973,11 @@ class Linux(Fuente):
         for s in self.cfg["servidores"]:
             k = s["host"] + ":" + str(s.get("puerto", 22))
             desde = int(self.desde[k]) - 5
-            jc = (f"journalctl -q --no-pager -o short-iso --since @{desde} _COMM=sshd _COMM=sshd-session _COMM=sudo _COMM=su "
+            jc = (f"journalctl -q --no-pager -o short-iso --since=@{desde} _COMM=sshd _COMM=sshd-session _COMM=sudo _COMM=su "
                   "_COMM=useradd _COMM=usermod _COMM=userdel _COMM=passwd _COMM=groupadd")
-            cmd = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=accept-new", "-p", str(s.get("puerto", 22)),
-                   "-i", os.path.expanduser(self.cfg["llave"]), f"{self.cfg['usuario']}@{s['host']}", f"sudo -n {jc} 2>/dev/null || {jc}"]
+            # cuenta restringida: un solo comando, sin sudo, comillas, $ ni redirecciones
+            remoto = jc if self.restringido else f"sudo -n {jc} 2>/dev/null || {jc}"
+            cmd = self._ssh(s) + [remoto]
             try:
                 r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, creationflags=SIN_VENTANA)
                 if r.returncode not in (0, 1) and not r.stdout:
@@ -984,8 +1009,53 @@ class Linux(Fuente):
             self.leer_paquetes()
         return [("linux", lineas)]
 
+    def _ssh(self, s):
+        return ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=accept-new", "-p", str(s.get("puerto", 22)),
+                "-i", os.path.expanduser(self.cfg["llave"]), f"{self.cfg['usuario']}@{s['host']}"]
+
+    def _uno(self, s, comando, timeout=90):
+        r = subprocess.run(self._ssh(s) + [comando], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, creationflags=SIN_VENTANA)
+        if r.returncode != 0 and not r.stdout:
+            raise RuntimeError((r.stderr or "").strip()[:150] or f"código {r.returncode}")
+        return r.stdout
+
+    def leer_paquetes_restringido(self, s):
+        """Lo mismo que leer_paquetes, con comandos sueltos que admite la cuenta de solo lectura."""
+        cab = self._uno(s, "cat /etc/os-release")
+        kr, kv_ = self._uno(s, "uname -r").strip(), self._uno(s, "uname -v").strip()
+        pk, src = {}, {}
+        for l in self._uno(s, "dpkg-query -W", 180).splitlines():
+            c = l.split("\t")
+            if len(c) >= 2 and c[0].strip() and c[1].strip():
+                nom = c[0].strip().split(":")[0]
+                pk[nom] = c[1].strip()
+                src.setdefault(fuente_debian(nom), c[1].strip())
+                src.setdefault(nom, c[1].strip())
+        if not pk:
+            return None
+        so = re.search(r'PRETTY_NAME="?([^"\n]+)', cab)
+        cn = re.search(r'VERSION_CODENAME="?(\w+)', cab)
+        kv = re.search(r"Debian (\S+)", kv_)
+        kver = kv.group(1) if kv else ""
+        reinicio = False
+        if kver:  # sin acceso a /var/run/reboot-required: hay reinicio pendiente si hay un kernel instalado más nuevo que el que corre
+            from sauron_exposicion import cmp_debian
+            reinicio = any(n.startswith("linux-image-") and n[12:13].isdigit() and cmp_debian(v, kver) > 0 for n, v in pk.items())
+        return {"ip": s["host"], "so": so.group(1) if so else "", "pk": pk, "src": src, "leido": ahora(),
+                "codename": cn.group(1) if cn else "", "kernel": kr, "kernel_version": kver, "reinicio": reinicio}
+
     def leer_paquetes(self):
         """Software instalado en cada servidor (dpkg o rpm, sin sudo): sirve para cruzar las alertas del CSIRT con versiones reales."""
+        if self.restringido:
+            inv = self.srv.fichas.setdefault("linux_paquetes", {})
+            for s in self.cfg["servidores"]:
+                try:
+                    x = self.leer_paquetes_restringido(s)
+                    if x:
+                        inv[s.get("nombre") or s["host"]] = x
+                except Exception as e:
+                    log(f"Linux: no se pudo leer el software de {s.get('nombre') or s['host']} ({e})")
+            return
         # versión real de cada paquete, su paquete fuente (para el tracker de seguridad de Debian) y el kernel EN USO
         cmd_rem = ("grep -h '^PRETTY_NAME=\\|^VERSION_CODENAME=' /etc/os-release 2>/dev/null; echo \"KERNEL=$(uname -r)|$(uname -v)\"; "
                    "[ -f /var/run/reboot-required ] && echo REINICIO=1; echo '--'; "

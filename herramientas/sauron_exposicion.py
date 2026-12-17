@@ -113,13 +113,14 @@ PS_WIN = r"""
 $ErrorActionPreference = 'SilentlyContinue'
 $k = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
 $os = Get-CimInstance Win32_OperatingSystem
+$boot = if ($os) { $os.LastBootUpTime } else { $e = Get-WinEvent -FilterHashtable @{LogName='System'; Id=12; ProviderName='Microsoft-Windows-Kernel-General'} -MaxEvents 1; if ($e) { $e.TimeCreated } }
 $hf = @(Get-HotFix | Where-Object { $_.InstalledOn } | Sort-Object InstalledOn -Descending | Select-Object -First 12 | ForEach-Object { "$($_.HotFixID)|$($_.InstalledOn.ToString('yyyy-MM-dd'))" })
 $pend = (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired') -or (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending')
 $sql = @(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\MSSQL*\Setup' | ForEach-Object { "$($_.Edition)|$($_.PatchLevel)|$($_.PSParentPath -replace '.*\\','')" })
 $net = (Get-Item "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\mscorlib.dll").VersionInfo.FileVersion
-$iis = Get-Service W3SVC
-@{ producto = $k.ProductName; build = "$($k.CurrentBuildNumber).$($k.UBR)"; version = $k.DisplayVersion; arranque = $os.LastBootUpTime.ToString('yyyy-MM-dd HH:mm');
-   kb = $hf; reinicio = $pend; sql = $sql; net = $(if ($net) { ($net -split ' ')[0] } else { '' }); iis = $(if ($iis) { "$($iis.Status)" } else { '' }) } | ConvertTo-Json -Compress
+$iis = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\W3SVC'
+@{ producto = $k.ProductName; build = "$($k.CurrentBuildNumber).$($k.UBR)"; version = $k.DisplayVersion; arranque = $(if ($boot) { $boot.ToString('yyyy-MM-dd HH:mm') } else { '' });
+   kb = $hf; reinicio = $pend; sql = $sql; net = $(if ($net) { ($net -split ' ')[0] } else { '' }); iis = $(if ($iis) { 'instalado' } else { '' }) } | ConvertTo-Json -Compress
 """
 
 
