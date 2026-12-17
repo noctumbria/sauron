@@ -47,7 +47,7 @@ import sauron_defensa
 import sauron_sigma
 import sauron_exposicion  # noqa: E402  (inteligencia de IP, avisos, agentes de defensa y aprendizaje)
 
-VERSION = "1.4.3"
+VERSION = "1.4.4"
 CASA = os.path.join(os.path.expanduser("~"), ".sauron")
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ORIGENES_BASE = ["https://noctumbria.github.io", "null", "http://127.0.0.1", "http://localhost"]
@@ -1034,8 +1034,16 @@ class Bitdefender(Fuente):
     def ciclo(self):
         lineas = []
         horas = float(self.cfg.get("historia_h", 72))
-        for pagina in range(1, 6):
-            res = self.rpc("quarantine/computers", "getQuarantineItemsList", {"page": pagina, "perPage": 100})
+        for pagina in range(1, 6) if not getattr(self, "sin_cuarentena", False) else ():
+            try:
+                res = self.rpc("quarantine/computers", "getQuarantineItemsList", {"page": pagina, "perPage": 100})
+            except RuntimeError as e:
+                if "403" not in str(e) and "rechazó" not in str(e):
+                    raise
+                # la key no tiene el módulo Quarantine: se sigue con el inventario y se avisa en el estado
+                self.sin_cuarentena = True
+                self.estado["detalle"] = "API · inventario de equipos (la key no tiene el módulo Quarantine: sin detecciones de malware)"
+                break
             items = res.get("items") or []
             for it in items:
                 if it.get("id") in self.vistos:
