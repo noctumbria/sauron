@@ -48,7 +48,7 @@ import sauron_sigma
 import sauron_exposicion
 import sauron_salud  # noqa: E402  (inteligencia de IP, avisos, agentes de defensa y aprendizaje)
 
-VERSION = "1.6.0"
+VERSION = "1.7.0"
 CASA = os.path.join(os.path.expanduser("~"), ".sauron")
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ORIGENES_BASE = ["https://noctumbria.github.io", "null", "http://127.0.0.1", "http://localhost"]
@@ -1726,6 +1726,50 @@ class Csirt(Fuente):
                         "campanas_30d": sum(1 for a in lista if a["tipo"] != "Vulnerabilidad" and ahora() - (a["ts"] or 0) < 30 * 86400)}}
 
 
+# ====================================================================== SAURON Móvil: todo lo importante en un solo pedido liviano
+def resumen_movil(srv):
+    """Lo que necesita la app del teléfono, ya calculado en el servidor (no baja los ~400 mil eventos)."""
+    import sauron_salud
+    d = srv.defensa
+    est = srv.estado()
+    de = d.estado()
+    hoy = ahora() - 86400
+    hist = getattr(srv, "salud", None) and srv.salud.est.get("incidentes") or {}
+    inc24 = [v for v in hist.values() if (v.get("fin") or 0) >= hoy]
+    incs = sorted(list(d.incidentes or []), key=lambda i: (-(i.get("score") or 0), -(i.get("tsFin") or 0)))[:40]
+    reg = de.get("registro") or []
+    inv = srv.inventario
+    ad = inv.get("ad") or {}
+    hall = sorted(ad.get("hallazgos") or [], key=lambda h: -int(h.get("sev") or 0))
+    cs = inv.get("csirt") or {}
+    expo = (inv.get("exposicion") or {}).get("alertas") or {}
+    anci = []
+    for a in cs.get("alertas") or []:
+        if a.get("tipo") != "Vulnerabilidad" or not a.get("afecta") or ahora() - (a.get("ts") or 0) > 45 * 86400:
+            continue
+        x = expo.get(a["cod"]) or {}
+        anci.append({"cod": a["cod"], "titulo": a.get("titulo", ""), "cvss": a.get("cvss"), "kev": bool(a.get("kev")), "ts": a.get("ts"),
+                     "afecta": [f"{z['tec']} ({z['n']})" for z in a.get("afecta") or []][:5], "exposicion": x.get("estado") or "sin_dato",
+                     "cuenta": x.get("cuenta") or {}, "acciones": (x.get("acciones") or [])[:6]})
+    sen = next((f for f in srv.fuentes if f.fid == "senuelos"), None)
+    return {
+        "version": VERSION, "equipo": est.get("equipo"), "ts": ahora(), "modo": de.get("modo"), "motor": de.get("motor"),
+        "fuentes": [{k: f.get(k) for k in ("id", "nombre", "estado", "por_min", "ultimo_ok", "error")} for f in est.get("fuentes") or []],
+        "sigma": (est.get("sigma") or {}).get("activas"),
+        "kpi": {"inc24": {s: sum(1 for v in inc24 if v.get("v") == s) for s in (4, 3, 2, 1)},
+                "ejecutadas24": sum(1 for r in reg if r.get("estado") == "ejecutada" and (r.get("ts") or 0) >= hoy),
+                "propuestas": len(de.get("propuestas") or []), "eventos": (de.get("motor") or {}).get("eventos"),
+                "postura": sauron_salud.nota_postura(ad.get("hallazgos")), "anci_expuestas": sum(1 for a in anci if a["exposicion"] == "expuesto")},
+        "incidentes": incs, "propuestas": de.get("propuestas") or [],
+        "acciones": [r for r in reg if r.get("estado") in ("ejecutada", "revertida", "fallida", "descartada")][:40],
+        "agentes": de.get("agentes"), "avisos": de.get("avisos"), "limites": de.get("limites"),
+        "anci": sorted(anci, key=lambda a: (a["exposicion"] != "expuesto", -(a["cvss"] or 0)))[:20],
+        "postura": {"nota": sauron_salud.nota_postura(ad.get("hallazgos")), "hallazgos": [{k: h.get(k) for k in ("sev", "titulo", "detalle", "n", "accion")} for h in hall[:12]],
+                    "resumen": ad.get("resumen")},
+        "senuelos": list(getattr(sen, "ultimos", []))[-30:][::-1] if sen else [],
+    }
+
+
 # ====================================================================== ficha de una entidad (cuenta, equipo, IP)
 ES_IP = re.compile(r"\d{1,3}(?:\.\d{1,3}){3}")
 
@@ -1977,6 +2021,9 @@ class Senuelos(Fuente):
         out = []
         while self.s.cola:
             out.append(self.s.cola.popleft())
+        if not hasattr(self, "ultimos"):
+            self.ultimos = collections.deque(maxlen=60)
+        self.ultimos.extend(out)
         return [("senuelo", out)] if out else []
 
 
@@ -2029,7 +2076,10 @@ def crear_manejador(srv, origenes, hosts=("127.0.0.1", "localhost")):
                  "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
                  "/manifest-beta.webmanifest": ("manifest-beta.webmanifest", "application/manifest+json"), "/sw.js": ("sw.js", "text/javascript; charset=utf-8"),
                  "/icono-192.png": ("img/icono-192.png", "image/png"), "/icono-512.png": ("img/icono-512.png", "image/png"),
-                 "/icono.svg": ("img/icono.svg", "image/svg+xml")}
+                 "/icono.svg": ("img/icono.svg", "image/svg+xml"),
+                 "/movil": ("movil.html", "text/html; charset=utf-8"), "/movil/": ("movil.html", "text/html; charset=utf-8"),
+                 "/manifest-movil.webmanifest": ("manifest-movil.webmanifest", "application/manifest+json"),
+                 "/apple-touch-icon.png": ("img/icono-192.png", "image/png")}
 
     class M(BaseHTTPRequestHandler):
         server_version = f"sauron/{VERSION}"
@@ -2142,6 +2192,8 @@ def crear_manejador(srv, origenes, hosts=("127.0.0.1", "localhost")):
                                         "rdap_pendientes": len(srv.intel.pendientes)}, o)
             if partes == ["defensa"]:
                 return self._json(200, srv.defensa.estado(), o)
+            if partes == ["movil"]:
+                return self._json(200, resumen_movil(srv), o)
             if partes == ["sigma"]:  # reglas Sigma activas, ya convertidas; con ?firma= igual responde sin reglas
                 if not srv.sigma:
                     return self._json(200, {"activo": False, "reglas": []}, o)

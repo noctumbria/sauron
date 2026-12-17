@@ -400,7 +400,7 @@ class Avisos:
         return {"teams": bool((self.cfg.get("teams") or {}).get("webhook")), "correo": bool(c.get("host") and c.get("para")), "umbral": int(self.cfg.get("umbral", 3)),
                 "enviados": list(self.envios)[-20:], "error": self.ultimo_error}
 
-    def enviar(self, titulo, lineas, sev=3, hechos=None, prueba=False):
+    def enviar(self, titulo, lineas, sev=3, hechos=None, prueba=False, ancla=None):
         """Tarjeta adaptativa para el flujo de Teams «Publicar en un canal cuando se recibe una solicitud de webhook»."""
         hora_lim = [t for t in self.envios if t.get("ts", 0) > ahora() - 3600]
         if not prueba and len(hora_lim) >= int(self.cfg.get("max_por_hora", 20)):
@@ -413,7 +413,8 @@ class Avisos:
         enlace = self.cfg.get("enlace") or f"http://127.0.0.1:{self.srv.cfg.get('puerto', 8765)}/"
         tarjeta = {"type": "message", "attachments": [{"contentType": "application/vnd.microsoft.card.adaptive", "content": {
             "$schema": "http://adaptivecards.io/schemas/adaptive-card.json", "type": "AdaptiveCard", "version": "1.4", "body": cuerpo,
-            "actions": [{"type": "Action.OpenUrl", "title": "Abrir SAURON OFICIAL", "url": enlace}]}}]}
+            "actions": [{"type": "Action.OpenUrl", "title": "Abrir SAURON OFICIAL", "url": enlace}]
+            + ([{"type": "Action.OpenUrl", "title": "Ver en el teléfono", "url": enlace.rstrip("/") + "/movil#" + ancla}] if ancla else [])}}]}
         ok_alguno = False
         for tipo, url in self.destinos():
             try:
@@ -917,7 +918,7 @@ class Defensa(threading.Thread):
         ok = self.avisos.enviar(f"🛑 SAURON · Incidente {etq} ({inc.get('score')}/100)", [
             f"**{inc.get('titulo')}**", inc.get("historia", ""),
             *[f"• {ETQ_ACCION[r['accion']]} {r['objetivo']}: {'ejecutada' if r['estado'] == 'ejecutada' else 'simulada' if r['estado'] == 'simulada' else 'pendiente de tu aprobación en SAURON'}" for r in props][:4]],
-            sev=sev, hechos=[("Inicio", time.strftime("%d-%m %H:%M", time.localtime((inc.get("ts") or 0) / 1000))), ("Paciente cero", p0.get("v")),
+            sev=sev, ancla=f"inc={inc['id']}", hechos=[("Inicio", time.strftime("%d-%m %H:%M", time.localtime((inc.get("ts") or 0) / 1000))), ("Paciente cero", p0.get("v")),
                              ("Origen", org.get("v")), ("Fuentes", ", ".join(inc.get("fuentes") or [])), ("Incidente", inc["id"])])
         if ok:
             self.metricas["avisos"] = self.metricas.get("avisos", 0) + 1
@@ -929,7 +930,7 @@ class Defensa(threading.Thread):
             return  # las propuestas van en el aviso del incidente; solo las de incidentes críticos se avisan aparte
         verbo = {"ejecutada": "EJECUTÓ", "simulada": "SIMULÓ", "propuesta": "PROPONE", "fallida": "NO PUDO", "revertida": "REVIRTIÓ"}[r["estado"]]
         self.avisos.enviar(f"🛡️ SAURON {verbo}: {ETQ_ACCION[r['accion']]} {r['objetivo']}", [r["motivo"], r.get("resultado", "")],
-                           sev=4 if r["estado"] in ("ejecutada", "propuesta") else 3,
+                           sev=4 if r["estado"] in ("ejecutada", "propuesta") else 3, ancla="defensa",
                            hechos=[("Agente", AGENTES[r["agente"]]["nombre"]), ("Certeza", r.get("certeza")), ("Modo", "real" if self.modo == "real" else "simulación"),
                                    ("Incidente", r.get("incidente")), ("Vence", time.strftime("%d-%m %H:%M", time.localtime(r["vence"])) if r.get("vence") else "")])
 

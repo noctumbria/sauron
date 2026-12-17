@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="es-CL">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'">
+<meta name="theme-color" content="#7d1420">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="SAURON">
+<link rel="manifest" href="/manifest-movil.webmanifest">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<title>SAURON Móvil</title>
+<style>
+:root { --bg:#0d0809; --panel:#18100f; --panel2:#221615; --borde:#3a2526; --txt:#f3e9e8; --muted:#b9a4a3; --dim:#7d6968; --rojo:#c93040; --rojo2:#ff9fa8;
+  --s4:#e5484d; --s3:#f2994a; --s2:#e2c044; --s1:#6aa9d6; --ok:#5cbf7a; --safe-b: env(safe-area-inset-bottom, 0px); --safe-t: env(safe-area-inset-top, 0px); }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; background: var(--bg); color: var(--txt); font: 15px/1.4 -apple-system, "SF Pro Text", "Segoe UI", Roboto, sans-serif; }
+header { position: sticky; top: 0; z-index: 5; padding: calc(var(--safe-t) + 10px) 16px 10px; background: linear-gradient(#1a0d0e, #120a0b); border-bottom: 1px solid var(--borde); display: flex; align-items: center; gap: 10px; }
+header .ojo { width: 30px; height: 30px; border-radius: 50%; background: radial-gradient(circle at 50% 50%, #ffd27a 0 18%, #e5484d 19% 45%, #3b0a0f 46%); box-shadow: 0 0 14px #c9304088; }
+header b { letter-spacing: .25em; font-size: 15px; }
+header .sub { font-size: 11.5px; color: var(--muted); }
+header .estado { margin-left: auto; font-size: 11.5px; padding: 4px 9px; border-radius: 99px; border: 1px solid var(--borde); color: var(--muted); white-space: nowrap; }
+header .estado.ok { color: #9be3b0; border-color: #2f6b44; } header .estado.mal { color: var(--rojo2); border-color: var(--rojo); }
+main { padding: 12px 12px calc(var(--safe-b) + 84px); }
+nav { position: fixed; bottom: 0; left: 0; right: 0; z-index: 6; display: grid; grid-template-columns: repeat(5, 1fr); background: #120a0bf2; backdrop-filter: blur(10px); border-top: 1px solid var(--borde); padding-bottom: var(--safe-b); }
+nav button { background: none; border: 0; color: var(--dim); padding: 9px 0 8px; font-size: 10.5px; display: grid; justify-items: center; gap: 3px; position: relative; }
+nav button svg { width: 22px; height: 22px; } nav button.on { color: var(--rojo2); }
+nav .n { position: absolute; top: 4px; left: calc(50% + 6px); background: var(--rojo); color: #fff; font-size: 10px; min-width: 17px; height: 17px; border-radius: 9px; display: grid; place-items: center; padding: 0 4px; }
+.card { background: var(--panel); border: 1px solid var(--borde); border-radius: 14px; padding: 13px 14px; margin-bottom: 10px; }
+.card h3 { margin: 0 0 8px; font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); font-weight: 600; display: flex; align-items: center; gap: 6px; }
+.kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 10px; }
+.kpi { background: var(--panel); border: 1px solid var(--borde); border-radius: 12px; padding: 10px; }
+.kpi b { display: block; font-size: 24px; line-height: 1.1; } .kpi span { font-size: 11px; color: var(--muted); }
+.kpi.alerta { border-color: var(--rojo); } .kpi.alerta b { color: var(--rojo2); }
+.fila { display: flex; gap: 10px; align-items: center; padding: 10px 0; border-top: 1px solid #ffffff0d; }
+.fila:first-of-type { border-top: 0; }
+.fila .t { flex: 1; min-width: 0; } .fila .t b { display: block; font-size: 14px; overflow: hidden; text-overflow: ellipsis; }
+.fila .t small { color: var(--muted); font-size: 12px; display: block; }
+.anillo { flex: 0 0 auto; width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 13px; border: 3px solid var(--borde); }
+.s4 { color: var(--s4); border-color: var(--s4); } .s3 { color: var(--s3); border-color: var(--s3); } .s2 { color: var(--s2); border-color: var(--s2); } .s1 { color: var(--s1); border-color: var(--s1); }
+.chip { display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 99px; border: 1px solid var(--borde); color: var(--muted); margin: 2px 3px 2px 0; }
+.chip.s4 { background: #e5484d22; } .chip.s3 { background: #f2994a22; } .chip.ok { color: #9be3b0; border-color: #2f6b44; background: #5cbf7a1a; }
+.punto { width: 9px; height: 9px; border-radius: 50%; background: var(--ok); flex: 0 0 auto; } .punto.mal { background: var(--s4); box-shadow: 0 0 8px var(--s4); } .punto.ini { background: var(--s2); }
+.btn { appearance: none; border: 1px solid var(--borde); background: var(--panel2); color: var(--txt); border-radius: 10px; padding: 10px 12px; font-size: 14px; font-weight: 600; }
+.btn.pri { background: var(--rojo); border-color: var(--rojo); color: #fff; } .btn.ok { background: #1f5a36; border-color: #2f6b44; }
+.btn.peq { padding: 6px 10px; font-size: 12.5px; } .btns { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.muted { color: var(--muted); } .dim { color: var(--dim); } .vacio { text-align: center; color: var(--dim); padding: 22px 8px; }
+.hoja { position: fixed; inset: 0; z-index: 10; background: #000a; display: none; } .hoja.on { display: block; }
+.hoja .cont { position: absolute; left: 0; right: 0; bottom: 0; max-height: 88vh; overflow: auto; background: var(--bg); border-top: 1px solid var(--borde); border-radius: 18px 18px 0 0; padding: 8px 14px calc(var(--safe-b) + 20px); }
+.hoja .asa { width: 40px; height: 5px; border-radius: 3px; background: var(--borde); margin: 4px auto 12px; }
+.det { border-left: 3px solid var(--borde); padding: 4px 0 4px 10px; margin: 8px 0; } .det.s4 { border-color: var(--s4); } .det.s3 { border-color: var(--s3); } .det.s2 { border-color: var(--s2); }
+.det b { display: block; font-size: 13.5px; color: var(--txt); } .det small { color: var(--muted); }
+input.txt { width: 100%; background: var(--panel2); border: 1px solid var(--borde); color: var(--txt); border-radius: 10px; padding: 11px; font-size: 16px; }
+.toast { position: fixed; left: 12px; right: 12px; bottom: calc(var(--safe-b) + 78px); z-index: 20; background: #2a1a1a; border: 1px solid var(--rojo); padding: 11px 14px; border-radius: 12px; display: none; }
+.toast.on { display: block; }
+.recarga { text-align: center; font-size: 11.5px; color: var(--dim); margin: 2px 0 10px; }
+pre { white-space: pre-wrap; font-size: 12px; color: var(--muted); margin: 6px 0 0; }
+a { color: var(--rojo2); }
+</style>
+</head>
+<body>
+<header>
+  <div class="ojo" aria-hidden="true"></div>
+  <div><b>SAURON</b><div class="sub">Móvil · OFICIAL</div></div>
+  <div class="estado" id="estado">conectando…</div>
+</header>
+<main id="vista"></main>
+<nav id="nav">
+  <button data-v="inicio" class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg>Inicio</button>
+  <button data-v="incidentes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l9 16H3z"/><path d="M12 10v4M12 17h.01"/></svg>Incidentes<span class="n" id="nInc" hidden></span></button>
+  <button data-v="defensa"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/></svg>Defensa<span class="n" id="nDef" hidden></span></button>
+  <button data-v="anci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16v12H5l-1 4z"/><path d="M8 9h8M8 12h5"/></svg>ANCI<span class="n" id="nAnci" hidden></span></button>
+  <button data-v="mas"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>Más</button>
+</nav>
+<div class="hoja" id="hoja"><div class="cont"><div class="asa"></div><div id="hojaC"></div></div></div>
+<div class="toast" id="toast"></div>
+<script>
+"use strict";
+const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const md = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
+const SEV = { 4: "Crítico", 3: "Alto", 2: "Medio", 1: "Bajo" };
+const ACC = { bloquear_ip: "Bloquear IP", aislar_equipo: "Aislar equipo", deshabilitar_cuenta: "Deshabilitar cuenta", revocar_sesiones: "Cerrar sesiones" };
+const AG = { bloqueo_atacantes: "Bloqueo de atacantes", corte_c2: "Corte de C2", contencion_equipo: "Contención de equipo", contencion_cuenta: "Contención de cuenta" };
+let D = null, vista = "inicio", cargando = false, ultimo = 0;
+
+function hora(ts) { if (!ts) return "—"; const ms = ts > 1e12 ? ts : ts * 1000; const d = new Date(ms), hoy = new Date();
+  return (d.toDateString() === hoy.toDateString() ? "" : d.toLocaleDateString("es-CL", { day: "2-digit", month: "2-digit" }) + " ") + d.toLocaleTimeString("es-CL", { hour: "2-digit", minute: "2-digit" }); }
+function hace(ts) { if (!ts) return "—"; const s = Math.round(Date.now() / 1000 - (ts > 1e12 ? ts / 1000 : ts)); return s < 60 ? `hace ${s} s` : s < 3600 ? `hace ${Math.round(s / 60)} min` : s < 86400 ? `hace ${Math.round(s / 3600)} h` : `hace ${Math.round(s / 86400)} d`; }
+function toast(t, ms = 3500) { const e = $("#toast"); e.textContent = t; e.classList.add("on"); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove("on"), ms); }
+
+async function cargar(silencioso) {
+  if (cargando) return; cargando = true;
+  try {
+    const r = await fetch("/api/movil", { cache: "no-store", credentials: "same-origin" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    D = await r.json(); ultimo = Date.now(); pintarCabecera(); pintar();
+  } catch (e) {
+    $("#estado").className = "estado mal"; $("#estado").textContent = "sin conexión";
+    if (!silencioso) $("#vista").innerHTML = `<div class="card vacio">No se pudo conectar con SAURON (${esc(e.message)}).<br><br>Fuera de la oficina, conéctate primero a la VPN de LIMCHILE.<div class="btns" style="justify-content:center"><button class="btn pri" onclick="cargar()">Reintentar</button></div></div>`;
+  } finally { cargando = false; }
+}
+async function post(ruta, cuerpo) {
+  const r = await fetch(ruta, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(cuerpo) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || j.ok === false) throw new Error(j.error || "HTTP " + r.status);
+  return j;
+}
+
+function pintarCabecera() {
+  const mal = D.fuentes.filter((f) => f.estado !== "ok"), motorOk = D.motor && D.motor.estado === "ok";
+  const e = $("#estado");
+  e.className = "estado " + (mal.length || !motorOk ? "mal" : "ok");
+  e.textContent = mal.length ? `${mal.length} fuente(s) con problemas` : motorOk ? `● en vivo · ${D.fuentes.length} fuentes` : "motor detenido";
+  const n = (id, v) => { const x = $(id); x.hidden = !v; x.textContent = v; };
+  n("#nInc", (D.kpi.inc24[4] || 0) + (D.kpi.inc24[3] || 0)); n("#nDef", D.kpi.propuestas); n("#nAnci", D.kpi.anci_expuestas);
+}
+function pintar() { if (!D) return; ({ inicio, incidentes, defensa, anci, mas })[vista](); }
+function anillo(sev, v) { return `<div class="anillo s${sev}">${esc(v)}</div>`; }
+const recarga = () => `<div class="recarga">Actualizado ${hace(ultimo / 1000)} · se refresca solo cada 30 s · <a href="#" onclick="cargar();return false">actualizar</a></div>`;
+
+function filaInc(i) {
+  return `<div class="fila" onclick="verInc('${esc(i.id)}')">${anillo(i.sev, i.score)}<div class="t"><b>${esc(i.titulo)}</b><small>${hora(i.tsFin || i.ts)} · ${esc((i.fuentes || []).join(", "))}</small></div><span class="dim">›</span></div>`;
+}
+function filaProp(r) {
+  return `<div class="card"><b>${esc(ACC[r.accion] || r.accion)}: ${esc(r.objetivo)}</b><div class="muted" style="font-size:12.5px;margin-top:3px">${esc(r.motivo || "")}</div>
+    <div class="dim" style="font-size:11.5px;margin-top:3px">${esc(AG[r.agente] || r.agente)} · certeza ${esc(r.certeza || "—")} · ${hora(r.ts)}</div>
+    <div class="btns"><button class="btn pri" onclick="operar('aprobar','${esc(r.id)}','${esc(ACC[r.accion] || r.accion)} ${esc(r.objetivo)}')">Aprobar</button><button class="btn" onclick="operar('descartar','${esc(r.id)}')">Descartar</button></div></div>`;
+}
+
+function inicio() {
+  const k = D.kpi, crit = (k.inc24[4] || 0), alt = (k.inc24[3] || 0);
+  const top = (D.incidentes || []).filter((i) => i.sev >= 3).slice(0, 5);
+  const mal = D.fuentes.filter((f) => f.estado !== "ok");
+  $("#vista").innerHTML = `${recarga()}
+    <div class="kpis">
+      <div class="kpi ${crit ? "alerta" : ""}"><b>${crit}</b><span>críticos 24 h</span></div>
+      <div class="kpi ${alt ? "alerta" : ""}"><b>${alt}</b><span>altos 24 h</span></div>
+      <div class="kpi ${k.propuestas ? "alerta" : ""}"><b>${k.propuestas}</b><span>esperan tu decisión</span></div>
+      <div class="kpi"><b>${k.ejecutadas24}</b><span>defensas 24 h</span></div>
+      <div class="kpi"><b>${k.postura}</b><span>postura AD /100</span></div>
+      <div class="kpi ${k.anci_expuestas ? "alerta" : ""}"><b>${k.anci_expuestas}</b><span>ANCI expuestas</span></div>
+    </div>
+    ${D.propuestas.length ? `<div class="card" style="border-color:var(--rojo)"><h3>🛡️ Esperan tu decisión</h3>${D.propuestas.slice(0, 2).map((r) => `<div class="fila"><div class="t"><b>${esc(ACC[r.accion] || r.accion)}: ${esc(r.objetivo)}</b><small>${esc((r.motivo || "").slice(0, 90))}</small></div></div>`).join("")}<div class="btns"><button class="btn pri" onclick="ir('defensa')">Ver y decidir (${D.propuestas.length})</button></div></div>` : ""}
+    <div class="card"><h3>Incidentes altos y críticos</h3>${top.length ? top.map(filaInc).join("") : `<div class="vacio">Sin incidentes altos ni críticos en la ventana.</div>`}</div>
+    <div class="card"><h3>Estado de SAURON</h3>
+      <div class="fila"><span class="punto ${D.motor && D.motor.estado === "ok" ? "" : "mal"}"></span><div class="t"><b>Motor 24/7</b><small>${esc((D.motor || {}).estado)} · ${(k.eventos || 0).toLocaleString("es-CL")} eventos en análisis · ${D.sigma || 0} reglas Sigma</small></div></div>
+      <div class="fila"><span class="punto"></span><div class="t"><b>Defensa en modo ${esc(D.modo)}</b><small>${(D.agentes || []).filter((a) => a.activo).length} agentes activos · avisos Teams ${D.avisos && D.avisos.teams ? "activos" : "apagados"}</small></div></div>
+      <div class="fila"><span class="punto ${mal.length ? "mal" : ""}"></span><div class="t"><b>${D.fuentes.length - mal.length} de ${D.fuentes.length} fuentes al día</b><small>${mal.length ? esc(mal.map((f) => f.nombre).join(", ")) : "todas operando"}</small></div></div>
+      <div class="dim" style="font-size:11.5px;margin-top:6px">Servidor ${esc(D.equipo)} · SAURON ${esc(D.version)}</div></div>`;
+}
+
+function incidentes() {
+  const l = D.incidentes || [];
+  $("#vista").innerHTML = `${recarga()}<div class="card"><h3>Incidentes en la ventana (${l.length})</h3>${l.length ? l.map(filaInc).join("") : `<div class="vacio">Sin incidentes.</div>`}</div>`;
+}
+function verInc(id) {
+  const i = (D.incidentes || []).find((x) => x.id === id); if (!i) return;
+  const props = (D.propuestas || []).filter((r) => r.incidente === id);
+  const ents = [...new Map((i.detecciones || []).flatMap((d) => d.entidades || []).map((e) => [e.t + e.v, e])).values()];
+  $("#hojaC").innerHTML = `<div style="display:flex;gap:12px;align-items:center">${anillo(i.sev, i.score)}<div><b style="font-size:16px">${esc(i.titulo)}</b><div class="muted" style="font-size:12px">${SEV[i.sev] || ""} · ${hora(i.ts)} → ${hora(i.tsFin)}</div></div></div>
+    ${i.historia ? `<p style="font-size:13.5px">${md(i.historia)}</p>` : ""}
+    <div>${(i.tacticas || []).map((t) => `<span class="chip">${esc(t)}</span>`).join("")}${(i.fuentes || []).map((f) => `<span class="chip">${esc(f)}</span>`).join("")}</div>
+    <h3 style="font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;margin:14px 0 4px">Qué se detectó</h3>
+    ${(i.detecciones || []).slice(0, 15).map((d) => `<div class="det s${d.sev}"><b>${esc(d.titulo)}</b><small>${SEV[d.sev] || ""}${d.tecnica ? " · " + esc(d.tecnica) : ""} · ${esc(d.detector)}${d.sigma ? ` · <a href="${esc(d.sigma.url)}" target="_blank">regla Sigma</a>` : ""}</small></div>`).join("")}
+    ${ents.length ? `<div style="margin-top:8px">${ents.slice(0, 12).map((e) => `<span class="chip">${esc(e.t)}: ${esc(e.v)}</span>`).join("")}</div>` : ""}
+    ${props.length ? `<h3 style="font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;margin:14px 0 4px">Defensa propuesta</h3>${props.map(filaProp).join("")}` : ""}
+    <div class="btns" style="margin-top:14px"><button class="btn ok" onclick="triage('${esc(id)}','fp')">No es amenaza</button><button class="btn pri" onclick="triage('${esc(id)}','real')">Es un ataque</button><button class="btn" onclick="cerrarHoja()">Cerrar</button></div>
+    <div class="dim" style="font-size:11.5px;margin-top:8px">«No es amenaza» enseña a SAURON a no volver a alertar por este caso. «Es un ataque» guarda sus indicadores en la memoria de amenazas.</div>`;
+  $("#hoja").classList.add("on");
+}
+function cerrarHoja() { $("#hoja").classList.remove("on"); }
+$("#hoja").addEventListener("click", (e) => { if (e.target.id === "hoja") cerrarHoja(); });
+
+async function triage(id, tipo) {
+  const i = (D.incidentes || []).find((x) => x.id === id); if (!i) return;
+  if (!confirm(tipo === "fp" ? "¿Marcar como «no es amenaza»? SAURON dejará de alertar por estas detecciones." : "¿Confirmar que es un ataque? Sus indicadores pasan a la memoria de amenazas.")) return;
+  try {
+    if (tipo === "fp") { for (const d of i.detecciones || []) await post("/api/aprendizaje", { op: "suprimir", firma: d.firma, ejemplo: d.titulo, motivo: "Falso positivo (desde el teléfono)" }); }
+    else { await post("/api/aprendizaje", { op: "confirmar", incidente: id, motivo: "Ataque confirmado (desde el teléfono)", iocs: (i.detecciones || []).flatMap((d) => d.entidades || []).filter((e) => e.t === "ip" || e.t === "dominio") }); }
+    await post("/api/aprendizaje", { op: "triage", id, estado: tipo === "fp" ? "falso_positivo" : "confirmado" });
+    toast(tipo === "fp" ? "Listo: SAURON aprendió que no es amenaza." : "Listo: ataque confirmado y guardado en la memoria."); cerrarHoja(); cargar(true);
+  } catch (e) { toast("No se pudo: " + e.message, 5000); }
+}
+
+function defensa() {
+  const ej = (D.acciones || []).filter((r) => r.estado === "ejecutada");
+  $("#vista").innerHTML = `${recarga()}
+    <div class="card"><h3>🛡️ Esperan tu decisión (${D.propuestas.length})</h3>${D.propuestas.length ? "" : `<div class="vacio">Nada pendiente.</div>`}</div>
+    ${D.propuestas.map(filaProp).join("")}
+    <div class="card"><h3>Bloquear una IP ahora</h3><input class="txt" id="ipMan" inputmode="decimal" placeholder="IP pública, p. ej. 203.0.113.10" autocomplete="off">
+      <div class="btns"><button class="btn pri" onclick="bloquearManual()">Bloquear 24 h</button></div><div class="dim" style="font-size:11.5px;margin-top:6px">SAURON rechaza IPs internas y las de la lista protegida.</div></div>
+    <div class="card"><h3>Acciones activas y recientes</h3>${(D.acciones || []).length ? (D.acciones || []).slice(0, 25).map((r) => `<div class="fila"><div class="t"><b>${esc(ACC[r.accion] || r.accion)}: ${esc(r.objetivo)}</b><small>${esc(r.estado)} · ${hora(r.ts)}${r.vence && r.estado === "ejecutada" ? " · vence " + hora(r.vence) : ""}</small></div>${r.estado === "ejecutada" ? `<button class="btn peq" onclick="operar('deshacer','${esc(r.id)}','deshacer ${esc(ACC[r.accion] || r.accion)} ${esc(r.objetivo)}')">Deshacer</button>` : ""}</div>`).join("") : `<div class="vacio">Sin acciones.</div>`}</div>
+    <div class="card"><h3>Agentes</h3>${(D.agentes || []).map((a) => `<div class="fila"><span class="punto ${a.activo ? "" : "mal"}"></span><div class="t"><b>${esc(AG[a.id] || a.id)}</b><small>${a.auto ? "automático" : "propone"} · conector ${a.conector ? "disponible" : "sin credencial"} · ${a.acciones || 0} acciones</small></div></div>`).join("")}
+      <div class="dim" style="font-size:11.5px;margin-top:6px">Máximo ${(D.limites || {}).max_acciones_hora || 5} acciones automáticas por hora · bloqueos de ${(D.limites || {}).bloqueo_horas || 24} h · ${ej.length} ejecutadas recientes.</div></div>`;
+}
+async function operar(op, id, texto) {
+  if (op !== "descartar" && !confirm(`¿Confirmas ${op === "aprobar" ? "ejecutar" : "deshacer"}: ${texto}?`)) return;
+  try { await post("/api/defensa", { op, id }); toast(op === "aprobar" ? "Ejecutado." : op === "descartar" ? "Descartada." : "Deshecho."); cerrarHoja(); cargar(true); }
+  catch (e) { toast("No se pudo: " + e.message, 5000); }
+}
+async function bloquearManual() {
+  const ip = ($("#ipMan").value || "").trim();
+  if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) return toast("Escribe una IP válida.");
+  if (!confirm(`¿Bloquear ${ip} en el FortiGate por 24 horas?`)) return;
+  try { const j = await post("/api/defensa", { op: "manual", accion: "bloquear_ip", objetivo: ip, motivo: "Bloqueo manual desde el teléfono" }); toast(j.registro && j.registro.estado === "ejecutada" ? `${ip} bloqueada.` : (j.registro && j.registro.resultado) || "Hecho."); cargar(true); }
+  catch (e) { toast("No se pudo: " + e.message, 5000); }
+}
+
+function anci() {
+  const l = D.anci || [];
+  const EST = { expuesto: ["s4", "Expuestos"], protegido: ["ok", "Protegidos"], sin_dato: ["", "Sin dato"] };
+  $("#vista").innerHTML = `${recarga()}<div class="card"><h3>Alertas de la ANCI que nos afectan (45 días)</h3>${l.length ? "" : `<div class="vacio">Ninguna.</div>`}</div>
+    ${l.map((a) => { const [cl, tx] = EST[a.exposicion] || ["", a.exposicion]; const c = a.cuenta || {};
+      return `<div class="card"><div style="display:flex;justify-content:space-between;gap:8px"><b style="font-size:13px">${esc(a.cod)}</b><span class="chip ${cl}">${tx}</span></div>
+        <div style="margin:4px 0;font-size:14px">${esc(a.titulo)}</div>
+        <div>${a.cvss != null ? `<span class="chip ${a.cvss >= 9 ? "s4" : "s3"}">CVSS ${a.cvss}</span>` : ""}${a.kev ? `<span class="chip s4">Explotada activamente</span>` : ""}${a.afecta.map((x) => `<span class="chip">${esc(x)}</span>`).join("")}</div>
+        ${c.vulnerable || c.sin_parche || c.reiniciar ? `<div class="muted" style="font-size:12.5px;margin-top:4px">${c.vulnerable ? c.vulnerable + " vulnerable(s) · " : ""}${c.sin_parche ? c.sin_parche + " sin parche posible · " : ""}${c.reiniciar ? c.reiniciar + " por reiniciar · " : ""}${c.protegido || 0} protegido(s)</div>` : ""}
+        ${(a.acciones || []).length ? `<details style="margin-top:6px"><summary class="muted" style="font-size:12.5px">Qué hacer</summary><pre>${esc(a.acciones.join("\n"))}</pre></details>` : ""}</div>`; }).join("")}`;
+}
+
+function mas() {
+  const p = D.postura || {}, s = D.senuelos || [];
+  $("#vista").innerHTML = `${recarga()}
+    <div class="card"><h3>Fuentes</h3>${D.fuentes.map((f) => `<div class="fila"><span class="punto ${f.estado === "ok" ? "" : f.estado === "iniciando" ? "ini" : "mal"}"></span><div class="t"><b>${esc(f.nombre)}</b><small>${f.estado}${f.por_min ? ` · ${Math.round(f.por_min)}/min` : ""} · último OK ${hace(f.ultimo_ok)}${f.error ? " · " + esc(f.error).slice(0, 90) : ""}</small></div></div>`).join("")}</div>
+    <div class="card"><h3>🪤 Señuelos (últimos contactos)</h3>${s.length ? s.slice(0, 12).map((x) => `<div class="fila"><div class="t"><b>${esc(x.srcip)} → ${esc(x.servicio)} (${esc(x.puerto)})</b><small>${hora(x.ts)} · ${esc(x.tipo)}${x.usuario ? " · usuario " + esc(x.usuario) : ""}</small></div></div>`).join("") : `<div class="vacio">Nadie ha tocado las trampas.</div>`}</div>
+    <div class="card"><h3>Postura del AD · ${p.nota}/100</h3>${(p.hallazgos || []).slice(0, 8).map((h) => `<div class="det s${h.sev}"><b>${esc(h.titulo)}</b><small>${esc(h.accion || "")}</small></div>`).join("")}</div>
+    <div class="card"><h3>Avisos</h3><div class="muted" style="font-size:13px">Teams ${D.avisos && D.avisos.teams ? "activo (canal SAURON - Alertas)" : "apagado"} · umbral ${D.avisos ? D.avisos.umbral : "—"}</div>
+      <div class="btns"><button class="btn" onclick="resumenAhora()">Enviar el resumen diario ahora</button><a class="btn" href="/" style="text-decoration:none">Abrir la consola completa</a></div></div>`;
+}
+async function resumenAhora() { try { await post("/api/salud/resumen", {}); toast("Resumen enviado al canal de Teams."); } catch (e) { toast("No se pudo: " + e.message, 5000); } }
+
+function ir(v) { vista = v; $$("#nav button").forEach((b) => b.classList.toggle("on", b.dataset.v === v)); window.scrollTo(0, 0); pintar(); history.replaceState(null, "", "#" + v); }
+$$("#nav button").forEach((b) => b.addEventListener("click", () => ir(b.dataset.v)));
+document.addEventListener("visibilitychange", () => { if (!document.hidden && Date.now() - ultimo > 15000) cargar(true); });
+// enlaces desde Teams: /movil#inc=ID abre el incidente; #defensa, #anci… abren esa pestaña
+(async () => {
+  const h = decodeURIComponent(location.hash.slice(1));
+  if (["incidentes", "defensa", "anci", "mas"].includes(h)) vista = h;
+  await cargar();
+  if (vista !== "inicio") ir(vista);
+  const m = h.match(/^inc=(.+)$/); if (m) { ir("incidentes"); verInc(m[1]); }
+  setInterval(() => { if (!document.hidden) cargar(true); }, 30000);
+})();
+</script>
+</body>
+</html>

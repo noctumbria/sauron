@@ -62,6 +62,19 @@ Es la misma arquitectura de los SOC comerciales: **un colector instalado** cerca
   - **Ataque confirmado:** «Escalado» o «Contenido» guardan sus IP, dominios y hashes en la memoria de amenazas, que se vigila siempre.
   - **Precisión:** se mide según tu triage.
 
+## SAURON Móvil (1.7)
+
+`movil.html`, en `/movil`: una app web instalable (PWA) para el teléfono con visión y control completos.
+- **Liviana:** pide un solo resumen ya calculado en el servidor (`GET /api/movil`) y no descarga los cientos de miles de eventos que usa la consola completa.
+- **Pestañas:**
+  - **Inicio:** indicadores de 24 h, decisiones pendientes, incidentes altos y críticos, y estado del motor, la defensa y las fuentes.
+  - **Incidentes:** cada uno en detalle, con «No es amenaza» o «Es un ataque» para el aprendizaje.
+  - **Defensa:** aprobar o descartar propuestas, deshacer acciones y bloquear una IP a mano.
+  - **ANCI:** alertas con la exposición real y qué hacer.
+  - **Más:** fuentes, señuelos, postura del AD y envío del resumen diario.
+- **Enlaces desde Teams:** las tarjetas traen «Ver en el teléfono» (`/movil#inc=…`, `/movil#defensa`), que abre la app justo ahí.
+- **Seguridad:** las mismas defensas de la consola (proxy HTTPS con login, red interna o VPN, Origin propio para las acciones), y una confirmación antes de cada acción.
+
 ## Señuelos y cobertura ATT&CK (1.6)
 
 **Señuelos (deception, al estilo de TraceBit).** `herramientas/sauron_senuelo.py` monta servicios trampa en el servidor de SAURON: FTP, Telnet, SMB, SQL Server, MySQL, RDP, VNC y un panel web de respaldos. Ningún usuario ni sistema legítimo los usa, así que cualquier contacto es reconocimiento o un ataque, **sin falsos positivos**.
@@ -220,6 +233,7 @@ python herramientas/sauron_servicio.py --probar
 
 ## Versiones
 
+- **1.7.0 (17-12-2026):** SAURON Móvil, una app instalable para el teléfono con visión y control, y el botón «Ver en el teléfono» en los avisos de Teams.
 - **1.6.0 (17-12-2026):** señuelos (servicios y credenciales trampa con tarpit para agentes de IA) y mapa de cobertura MITRE ATT&CK.
 - **1.5.0 (17-12-2026):** salud propia (avisos si algo de SAURON falla y cuando se recupera) y resumen diario en Teams. 1.4.1–1.4.4: PowerShell Remoting para leer los DC con una cuenta de solo lectura; aislamiento por el módulo Incidents de GravityZone.
 - **1.4.0 (17-12-2026):** SAURON corre en un servidor con Docker. AD por LDAPS, syslog del firewall desde archivo con filtro de entrada, vigilante de reinicio, y lista de equipos que nunca se bloquean.

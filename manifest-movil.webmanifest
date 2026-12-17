@@ -1,0 +1,17 @@
+{
+  "name": "SAURON Móvil — Centro de Operaciones de Seguridad",
+  "short_name": "SAURON",
+  "description": "Visión y control de SAURON desde el teléfono: incidentes, defensa, alertas de la ANCI y estado.",
+  "lang": "es-CL",
+  "id": "/movil",
+  "start_url": "/movil",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0d0809",
+  "theme_color": "#7d1420",
+  "icons": [
+    { "src": "/icono-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icono-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}
