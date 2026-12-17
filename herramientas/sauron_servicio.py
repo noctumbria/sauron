@@ -47,7 +47,7 @@ import sauron_defensa
 import sauron_sigma
 import sauron_exposicion  # noqa: E402  (inteligencia de IP, avisos, agentes de defensa y aprendizaje)
 
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 CASA = os.path.join(os.path.expanduser("~"), ".sauron")
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ORIGENES_BASE = ["https://noctumbria.github.io", "null", "http://127.0.0.1", "http://localhost"]
@@ -368,6 +368,8 @@ class FortiGate(Fuente):
         if self.cfg.get("dhcp", True):
             self.leer_dhcp()
         lineas, errores = [], []
+        if self.cfg.get("logs") is False:  # el tráfico llega completo por syslog: la API solo aporta DHCP y versión
+            return []
         for tipo, sub, ruta, filtro, filas in self.CONSULTAS:
             q = f"/api/v2/log/memory/{ruta}?rows={filas}" + (f"&filter={urllib.parse.quote(filtro)}" if filtro else "")
             try:
@@ -794,7 +796,25 @@ class ActiveDirectory(Fuente):
             self.srv.fichas["ad"] = self.anterior
         self.estado["detalle"] = f"LDAP · inventario y postura (cada {int(self.cada / 60)} min)"
 
+    def leer_ldap(self):
+        """Inventario por LDAPS con ldap3 (Linux o contenedor): misma estructura que PS_AD."""
+        import sauron_ldap
+        ultimo = None
+        for s in [self.cfg["servidor"]] + [x for x in self.cfg.get("servidores_respaldo", []) if x != self.cfg["servidor"]]:
+            try:
+                a = sauron_ldap.AD(s, self.usuario, self.clave)
+                try:
+                    return a.inventario(self.cfg.get("grupos_extra", []))
+                finally:
+                    a.cerrar()
+            except Exception as e:
+                ultimo = e
+        raise RuntimeError(f"LDAPS: {ultimo}")
+
     def ciclo(self):
+        if self.cfg.get("modo") == "ldap" or os.name != "nt":
+            inv = self.leer_ldap()
+            return self.publicar_inv(inv)
         extra = ",".join("'" + g.replace("'", "''") + "'" for g in self.cfg.get("grupos_extra", []))
         ps = PS_AD.replace("__SERVIDOR__", self.cfg["servidor"]).replace("__EXTRA__", extra)
         env = dict(os.environ, SAURON_AD_USER=self.usuario, SAURON_AD_PASS=self.clave)
@@ -805,6 +825,9 @@ class ActiveDirectory(Fuente):
             err = [l for l in (r.stderr or r.stdout or "").splitlines() if l.strip() and not l.startswith("#<")]
             raise RuntimeError(" ".join(err[:3])[:300] or "sin respuesta")
         inv = json.loads(r.stdout.strip().splitlines()[-1])
+        return self.publicar_inv(inv)
+
+    def publicar_inv(self, inv):
         inv["leido"] = ahora()
         cambios = self.comparar(self.anterior, inv) if self.anterior else []
         self.anterior = inv
@@ -1122,16 +1145,83 @@ class Entra(Fuente):
 
 
 # ---------------------------------------------------------------------- Syslog entrante (opcional)
+RE_KV = re.compile(r'(\w+)=("([^"]*)"|\S+)')
+
+
+def kv_fortigate(l):
+    return {m.group(1): (m.group(3) if m.group(3) is not None else m.group(2)) for m in RE_KV.finditer(l)}
+
+
+def fortigate_relevante(d):
+    """Con el syslog llega TODO el tráfico (~11 mil registros por minuto). Se queda lo mismo que SAURON pide por API:
+    lo bloqueado, los ataques al firewall, las salidas grandes, los eventos de seguridad y los del sistema."""
+    t, st, ac = d.get("type", ""), d.get("subtype", ""), (d.get("action") or "").lower()
+    if t == "traffic":
+        if ac in ("deny", "block", "ip-conn", "drop"):
+            return True
+        try:
+            return int(d.get("sentbyte") or 0) >= 2_000_000  # posible fuga de datos
+        except ValueError:
+            return False
+    if t == "utm":
+        if st == "app-ctrl":
+            return ac in ("block", "reset", "dropped", "drop")
+        if st == "dns":
+            return ac in ("block", "redirect", "blocked") or "botnet" in (d.get("catdesc") or "").lower()
+        if st in ("webfilter", "ssl"):
+            return ac not in ("pass", "passthrough", "")
+        return True  # ips, virus, anomaly, file-filter, dlp, waf, emailfilter
+    if t == "event":
+        if st == "sdwan":
+            return False
+        if st == "rest-api" and (d.get("user") or "").lower().startswith("api-sauron"):
+            return False  # las propias lecturas de SAURON
+        return True
+    return True
+
+
 class Syslog(Fuente):
     nombre = "Syslog entrante"
 
     def preparar(self):
         self.cola = collections.deque(maxlen=200000)
         self.cada = 3
+        self.descartados = 0
+        if self.cfg.get("archivo"):  # rsyslog del servidor ya recibe el 514 y lo escribe a un archivo: se sigue como «tail -F»
+            threading.Thread(target=self.seguir_archivo, args=(self.cfg["archivo"],), daemon=True).start()
+            self.estado["detalle"] = f"Archivo {self.cfg['archivo']} (syslog del FortiGate vía rsyslog)"
+            return
         p = int(self.cfg.get("puerto", 5514))
         threading.Thread(target=self.udp, args=(p,), daemon=True).start()
         threading.Thread(target=self.tcp, args=(p,), daemon=True).start()
         self.estado["detalle"] = f"UDP/TCP {p} · FortiGate, Linux (rsyslog), CEF"
+
+    def seguir_archivo(self, ruta):
+        """Lee lo nuevo del archivo desde el final, y sigue al archivo nuevo si lo rotan."""
+        fh, ino, resto = None, None, b""
+        while True:
+            try:
+                st = os.stat(ruta)
+                if fh is None or st.st_ino != ino or st.st_size < fh.tell():
+                    if fh:
+                        fh.close()
+                    fh = open(ruta, "rb")
+                    if ino is None:
+                        fh.seek(0, os.SEEK_END)  # al arrancar, solo lo nuevo
+                    ino, resto = st.st_ino, b""
+                d = fh.read(4 * 1024 * 1024)
+                if not d:
+                    time.sleep(1)
+                    continue
+                *lineas, resto = (resto + d).split(b"\n")
+                for l in lineas:
+                    if l.strip():
+                        self.cola.append(l.decode("utf-8", "replace").strip())
+            except FileNotFoundError:
+                time.sleep(5)
+            except Exception as e:
+                log(f"Syslog: {e}")
+                time.sleep(5)
 
     def udp(self, p):
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -1169,7 +1259,17 @@ class Syslog(Fuente):
             if "CEF:" in l:
                 grupos["cef"].append(l)
             elif "date=" in l and ("devname=" in l or "logid=" in l):
-                grupos["fortigate"].append(re.sub(r"^<\d+>", "", l))
+                l = re.sub(r"^<\d+>", "", l)
+                l = l[l.find("date="):] if "date=" in l else l  # sin la cabecera de rsyslog
+                d = kv_fortigate(l)
+                try:
+                    self.srv.intel.registrar(d)  # nombre del servicio de cada IP (aunque el registro se descarte)
+                except Exception:
+                    pass
+                if self.cfg.get("filtrar", True) and not fortigate_relevante(d):
+                    self.descartados += 1
+                    continue
+                grupos["fortigate"].append(l)
             else:
                 grupos["linux"].append(l)
         return [(k, v) for k, v in grupos.items() if v]
@@ -1850,7 +1950,7 @@ class Servicio:
                 "sigma": self.sigma.resumen() if self.sigma else None}
 
 
-def crear_manejador(srv, origenes):
+def crear_manejador(srv, origenes, hosts=("127.0.0.1", "localhost")):
     # «/» es SAURON OFICIAL (datos reales); «/beta» es la edición de demostración (no se conecta a nada)
     estaticos = {"/": ("oficial.html", "text/html; charset=utf-8"), "/oficial.html": ("oficial.html", "text/html; charset=utf-8"),
                  "/beta": ("index.html", "text/html; charset=utf-8"), "/beta.html": ("index.html", "text/html; charset=utf-8"),
@@ -1867,8 +1967,8 @@ def crear_manejador(srv, origenes):
             pass
 
         def _origen(self):
-            if (self.headers.get("Host") or "").split(":")[0] not in ("127.0.0.1", "localhost"):
-                return None  # DNS rebinding
+            if (self.headers.get("Host") or "").split(":")[0].lower() not in hosts:
+                return None  # DNS rebinding: solo los nombres propios del servicio
             o = self.headers.get("Origin")
             if o is None:
                 return "*"
@@ -2042,8 +2142,10 @@ def main():
     threading.Thread(target=guardar_periodico, daemon=True, name="guardar").start()
     puerto = int(cfg.get("puerto", 8765))
     origenes = ORIGENES_BASE + cfg.get("origenes", [])
-    http = ThreadingHTTPServer(("127.0.0.1", puerto), crear_manejador(srv, origenes))
-    log(f"SAURON {VERSION} en http://127.0.0.1:{puerto}/ · fuentes: {', '.join(f.nombre for f in srv.fuentes) or 'ninguna'}"
+    hosts = ["127.0.0.1", "localhost"] + [h.lower() for h in cfg.get("hosts", [])]
+    escuchar = cfg.get("escuchar", "127.0.0.1")
+    http = ThreadingHTTPServer((escuchar, puerto), crear_manejador(srv, origenes, hosts))
+    log(f"SAURON {VERSION} en http://{escuchar}:{puerto}/ · fuentes: {', '.join(f.nombre for f in srv.fuentes) or 'ninguna'}"
         + (" · VirusTotal activo" if srv.vt.key else ""))
     log("Deja este proceso abierto. Ctrl+C para cerrar.")
     try:

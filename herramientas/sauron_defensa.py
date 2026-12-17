@@ -589,6 +589,14 @@ class Conectores:
         if not a.get("clave"):
             raise SinConector("falta defensa.ad.usuario/clave (cuenta delegada solo para deshabilitar usuarios)")
         srv_ad = a.get("servidor") or ((self.srv.cfg.get("fuentes") or {}).get("ad") or {}).get("servidor")
+        if os.name != "nt" or a.get("modo") == "ldap":  # Linux o contenedor: LDAPS con la cuenta delegada
+            import sauron_ldap
+            c = sauron_ldap.AD(srv_ad, self.srv.secretos.obtener(a["usuario"]), self.srv.secretos.obtener(a["clave"]))
+            try:
+                c.cambiar_estado_cuenta(re.sub(r"[^\w.-]", "", sam), deshabilitar)
+            finally:
+                c.cerrar()
+            return
         ps = (r"""$ErrorActionPreference='Stop'; $auth=[DirectoryServices.AuthenticationTypes]"Secure, Sealing"
 $r=New-Object DirectoryServices.DirectoryEntry("LDAP://__S__/RootDSE",$env:SD_U,$env:SD_P,$auth); $nc=[string]$r.Properties['defaultNamingContext'][0]
 $d=New-Object DirectoryServices.DirectoryEntry("LDAP://__S__/$nc",$env:SD_U,$env:SD_P,$auth); $s=New-Object DirectoryServices.DirectorySearcher($d)

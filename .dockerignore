@@ -1,0 +1,6 @@
+.git
+privado
+muestras
+**/__pycache__
+*.pyc
+docker/*.local.*

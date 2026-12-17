@@ -62,6 +62,20 @@ Es la misma arquitectura de los SOC comerciales: **un colector instalado** cerca
   - **Ataque confirmado:** «Escalado» o «Contenido» guardan sus IP, dominios y hashes en la memoria de amenazas, que se vigila siempre.
   - **Precisión:** se mide según tu triage.
 
+## En un servidor, con Docker (1.4)
+
+Para un SOC 24/7, SAURON corre en un servidor Linux siempre encendido y no en un notebook.
+
+- **Imagen:** `Dockerfile` (Python 3.13 + Node.js). El mismo código sirve para Windows y para el contenedor:
+  - en Linux, el AD se lee por LDAPS con `herramientas/sauron_ldap.py` (ldap3) y la contención de cuentas también va por LDAPS;
+  - los DC y los servidores Windows se leen por WinRM (pywinrm).
+- **Orquestación:** `docker/compose.yaml`.
+  - Puerto `127.0.0.1:8080`, con un proxy HTTPS con login delante (por ejemplo Caddy).
+  - Estado persistente en `datos/`; secretos en un archivo montado en solo lectura (`/run/secrets/sauron.env`, especificaciones `{"dotenv": …}` del config).
+- **Syslog:** si el servidor recibe el syslog del firewall con rsyslog, `fuentes.syslog.archivo` lo sigue como `tail -F`. `fortigate_relevante` se queda con lo bloqueado, los ataques al firewall, las salidas grandes y los eventos de seguridad; todo el tráfico igual alimenta la inteligencia de nombres de IP. Con syslog activo, `fuentes.fortigate.logs: false` evita contar dos veces.
+- **Detrás del proxy:** `hosts` y `origenes` del config habilitan el nombre público del servicio, y `escuchar: "0.0.0.0"` lo expone dentro del contenedor.
+- **Vigilante:** `docker/vigilante.sh` (timer de systemd cada 2 min) reinicia el contenedor si deja de responder. Docker ya lo reinicia si se cae o si el servidor se reinicia.
+
 ## Instalación (Windows, sin privilegios de administrador)
 
 1. Python 3.9 o superior.
@@ -177,6 +191,7 @@ python herramientas/sauron_servicio.py --probar
 
 ## Versiones
 
+- **1.4.0 (17-12-2026):** SAURON corre en un servidor con Docker. AD por LDAPS, syslog del firewall desde archivo con filtro de entrada, vigilante de reinicio, y lista de equipos que nunca se bloquean.
 - **1.3.0 (17-12-2026):** exposición real a cada alerta del CSIRT: versión instalada frente a la versión que corrige (tracker de Debian y MSRC), equipo por equipo y con la acción a tomar.
 - **1.2.0 (17-12-2026):** reglas Sigma de la comunidad (unas 1.500 activas), evaluadas en la consola y en el motor 24/7. El colector de los DC lee también PowerShell, Defender y los campos que piden las reglas, ahora en segundos.
 - **1.1.0 (15-12-2026):** motor 24/7, agentes de ciberdefensa con simulación y resguardos, avisos a Teams, nombre y reputación de cada IP externa, aprendizaje por triage.

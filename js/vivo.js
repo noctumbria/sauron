@@ -14,7 +14,8 @@
   });
 
   function urlBase(cfg) {
-    const local = /^https?:$/.test(location.protocol) && /^(127\.0\.0\.1|localhost)$/.test(location.hostname) && location.port;
+    // la consola servida por el propio servicio (en este equipo o detrás del proxy HTTPS del servidor) habla con su origen
+    const local = /^https?:$/.test(location.protocol) && !/github\.io$/.test(location.hostname) && (location.port || location.protocol === "https:");
     return local ? location.origin : (cfg && cfg.servicio) || "http://127.0.0.1:8765";
   }
   async function pedir(ruta, ms) {

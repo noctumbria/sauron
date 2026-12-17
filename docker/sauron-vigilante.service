@@ -1,0 +1,6 @@
+[Unit]
+Description=Vigilante de SAURON (reinicia el contenedor si deja de responder)
+After=docker.service
+[Service]
+Type=oneshot
+ExecStart=/bin/sh /opt/sauron/codigo/docker/vigilante.sh

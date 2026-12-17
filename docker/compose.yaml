@@ -1,0 +1,25 @@
+# SAURON en el servidor: docker compose -f /opt/sauron/compose.yaml up -d --build
+# Estructura en el servidor (/opt/sauron):
+#   codigo/        clon del repositorio
+#   datos/         estado persistente (/data en el contenedor): .sauron/config.json, .sauron/estado/...
+#   secretos.env   secretos (600, dueño 10001); se monta solo lectura en /run/secrets/sauron.env
+#   ssh/           llave SSH propia de SAURON para leer los Linux
+services:
+  sauron:
+    build: ./codigo
+    image: sauron:latest
+    container_name: sauron
+    hostname: SAURON-VM            # nombre con que se presenta al AD (las cuentas de SAURON solo pueden entrar desde la VM)
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8765"      # solo local: el proxy HTTPS (Caddy) con login va delante
+    volumes:
+      - ./datos:/data
+      - ./secretos.env:/run/secrets/sauron.env:ro
+      - ./ssh:/run/secrets/ssh:ro
+      - /var/log/fortigate:/var/log/fortigate:ro
+    group_add:
+      - "4"                        # grupo adm del servidor: lectura del syslog del FortiGate
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "5" }
