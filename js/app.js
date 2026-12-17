@@ -1694,6 +1694,16 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
     V.vivo.onEstado = () => { pintarVivo(); if (est.tab === "vivo") renderVivo(); };
     V.vivo.onNombres = () => { if (est.modo === "vivo") programarVivo(); };
     V.vivo.onSigma = () => { if (est.modo === "vivo") programarVivo(); };
+    // sesión de Microsoft Entra ID: nombre, rol y salir (solo cuando el servidor exige inicio de sesión)
+    fetch("/auth/yo", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then((u) => {
+      if (!u || !u.activo) return;
+      const ROL = { admin: "Administrador", operador: "Operador", lector: "Solo lectura" };
+      const c = document.createElement("div");
+      c.className = "usuario-chip";
+      c.innerHTML = `<span>${esc(u.nombre)}</span><b class="rol-${esc(u.rol)}">${ROL[u.rol] || esc(u.rol)}</b><a href="/auth/salir" title="Cerrar sesión">Salir</a>`;
+      const ref = $("#bAjustes"); ref.parentNode.insertBefore(c, ref);
+      if (!u.puede_operar) document.body.classList.add("rol-lector");
+    }).catch(() => {});
     V.vivo.onDefensa = () => { pintarBadgeDefensa(); if (est.tab === "defensa" && !document.activeElement.closest("#t-defensa")) renderDefensa(); };
     V.vivo.onInventario = () => {
       if (priv.activo) construirMascara();

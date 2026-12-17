@@ -550,3 +550,10 @@ nav.tabs button.on { border-bottom-color: var(--accent); }
 .cob-faltas ol { margin: 6px 0 0 18px; padding: 0; display: grid; gap: 3px; }
 .cob-t td { vertical-align: top; }
 .cob-t a { color: #ffb3ba; }
+
+/* ---------- sesión de Microsoft */
+.usuario-chip { display: flex; align-items: center; gap: 8px; font-size: 12.5px; padding: 5px 10px; border: 1px solid var(--borde, #3a2526); border-radius: 99px; margin-right: 8px; white-space: nowrap; }
+.usuario-chip b { font-size: 11px; padding: 1px 7px; border-radius: 99px; border: 1px solid #c93040; color: #ffb3ba; }
+.usuario-chip b.rol-lector { border-color: #6aa9d6; color: #a9cff0; }
+.usuario-chip a { color: #ffb3ba; text-decoration: none; }
+body.rol-lector #t-defensa button.pri, body.rol-lector #t-defensa .btn.pri, body.rol-lector .triage, body.rol-lector [data-op] { display: none !important; }

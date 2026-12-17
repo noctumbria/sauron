@@ -62,6 +62,23 @@ Es la misma arquitectura de los SOC comerciales: **un colector instalado** cerca
   - **Ataque confirmado:** «Escalado» o «Contenido» guardan sus IP, dominios y hashes en la memoria de amenazas, que se vigila siempre.
   - **Precisión:** se mide según tu triage.
 
+## Acceso con Microsoft Entra ID y roles (1.8)
+
+`herramientas/sauron_auth.py` hace que cada persona entre con su propia cuenta de Microsoft. Aplica la MFA y el acceso condicional del tenant; reemplaza un login compartido.
+- **Flujo:** OpenID Connect con código de autorización, PKCE, `state` y `nonce`. El `id_token` se valida con las llaves públicas de Entra (RS256: emisor, audiencia, tenant, vencimiento y nonce).
+- **Sesión:** cookie `HttpOnly`, `Secure` y `SameSite=Lax`; el servidor guarda solo el hash del identificador.
+- **Roles:**
+
+  | Rol | Puede |
+  |---|---|
+  | `lector` | Ver todo |
+  | `operador` | Además, aprobar, descartar y deshacer defensas, hacer triage y bloquear a mano |
+  | `admin` | Todo |
+
+  Salen de los roles de la aplicación en Entra (`SAURON.Lector`, `SAURON.Operador`, `SAURON.Admin`) o de `acceso.usuarios` del config. Sin rol no se entra.
+- **Control en el servidor:** lo que llega por el proxy HTTPS exige sesión. Las acciones exigen el rol `operador`, y cada acción registra quién la ejecutó (`por`). Lo interno (el motor 24/7 y el vigilante) no pasa por el proxy.
+- **Interfaz:** la consola y la app móvil muestran quién está conectado y con qué rol, y ocultan las acciones a los lectores.
+
 ## SAURON Móvil (1.7)
 
 `movil.html`, en `/movil`: una app web instalable (PWA) para el teléfono con visión y control completos.
@@ -233,6 +250,7 @@ python herramientas/sauron_servicio.py --probar
 
 ## Versiones
 
+- **1.8.0 (17-12-2026):** inicio de sesión con Microsoft Entra ID (OIDC con PKCE) y roles de lector, operador y administrador, con registro de quién ejecuta cada acción.
 - **1.7.0 (17-12-2026):** SAURON Móvil, una app instalable para el teléfono con visión y control, y el botón «Ver en el teléfono» en los avisos de Teams.
 - **1.6.0 (17-12-2026):** señuelos (servicios y credenciales trampa con tarpit para agentes de IA) y mapa de cobertura MITRE ATT&CK.
 - **1.5.0 (17-12-2026):** salud propia (avisos si algo de SAURON falla y cuando se recupera) y resumen diario en Teams. 1.4.1–1.4.4: PowerShell Remoting para leer los DC con una cuenta de solo lectura; aislamiento por el módulo Incidents de GravityZone.

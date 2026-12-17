@@ -815,12 +815,14 @@ class Defensa(threading.Thread):
             r = self.proponer(agente, acc, obj, datos.get("motivo") or "Acción manual desde la consola", {"id": datos.get("incidente"), "titulo": datos.get("titulo"), "sev": datos.get("sev")},
                               "manual", False, {"upn": datos.get("upn")})
             if r and r["estado"] == "propuesta":
-                return self.operar("aprobar", r["id"])
+                return self.operar("aprobar", r["id"], {"_por": datos.get("_por")})
             return {"ok": bool(r), "registro": r, "error": "" if r else "ya hay una acción igual activa"}
         with self.lock:
             r = next((x for x in self.registro if x["id"] == rid), None)
             if not r:
                 return {"ok": False, "error": "no existe"}
+            if datos.get("_por"):
+                r["por"] = datos["_por"]
             if op == "aprobar" and r["estado"] == "propuesta":
                 if r["accion"] == "bloquear_ip":
                     r["vence"] = ahora() + float(self.cfg.get("bloqueo_horas", 24)) * 3600

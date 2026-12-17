@@ -84,7 +84,8 @@ const md = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
 const SEV = { 4: "Crítico", 3: "Alto", 2: "Medio", 1: "Bajo" };
 const ACC = { bloquear_ip: "Bloquear IP", aislar_equipo: "Aislar equipo", deshabilitar_cuenta: "Deshabilitar cuenta", revocar_sesiones: "Cerrar sesiones" };
 const AG = { bloqueo_atacantes: "Bloqueo de atacantes", corte_c2: "Corte de C2", contencion_equipo: "Contención de equipo", contencion_cuenta: "Contención de cuenta" };
-let D = null, vista = "inicio", cargando = false, ultimo = 0;
+let D = null, vista = "inicio", cargando = false, ultimo = 0, YO = null, PUEDE = true;
+const ROLN = { admin: "Administrador", operador: "Operador", lector: "Solo lectura" };
 
 function hora(ts) { if (!ts) return "—"; const ms = ts > 1e12 ? ts : ts * 1000; const d = new Date(ms), hoy = new Date();
   return (d.toDateString() === hoy.toDateString() ? "" : d.toLocaleDateString("es-CL", { day: "2-digit", month: "2-digit" }) + " ") + d.toLocaleTimeString("es-CL", { hour: "2-digit", minute: "2-digit" }); }
@@ -127,7 +128,7 @@ function filaInc(i) {
 function filaProp(r) {
   return `<div class="card"><b>${esc(ACC[r.accion] || r.accion)}: ${esc(r.objetivo)}</b><div class="muted" style="font-size:12.5px;margin-top:3px">${esc(r.motivo || "")}</div>
     <div class="dim" style="font-size:11.5px;margin-top:3px">${esc(AG[r.agente] || r.agente)} · certeza ${esc(r.certeza || "—")} · ${hora(r.ts)}</div>
-    <div class="btns"><button class="btn pri" onclick="operar('aprobar','${esc(r.id)}','${esc(ACC[r.accion] || r.accion)} ${esc(r.objetivo)}')">Aprobar</button><button class="btn" onclick="operar('descartar','${esc(r.id)}')">Descartar</button></div></div>`;
+    ${PUEDE ? `<div class="btns"><button class="btn pri" onclick="operar('aprobar','${esc(r.id)}','${esc(ACC[r.accion] || r.accion)} ${esc(r.objetivo)}')">Aprobar</button><button class="btn" onclick="operar('descartar','${esc(r.id)}')">Descartar</button></div>` : `<div class="dim" style="font-size:11.5px;margin-top:6px">Solo lectura: decide un operador.</div>`}</div>`;
 }
 
 function inicio() {
@@ -167,7 +168,7 @@ function verInc(id) {
     ${(i.detecciones || []).slice(0, 15).map((d) => `<div class="det s${d.sev}"><b>${esc(d.titulo)}</b><small>${SEV[d.sev] || ""}${d.tecnica ? " · " + esc(d.tecnica) : ""} · ${esc(d.detector)}${d.sigma ? ` · <a href="${esc(d.sigma.url)}" target="_blank">regla Sigma</a>` : ""}</small></div>`).join("")}
     ${ents.length ? `<div style="margin-top:8px">${ents.slice(0, 12).map((e) => `<span class="chip">${esc(e.t)}: ${esc(e.v)}</span>`).join("")}</div>` : ""}
     ${props.length ? `<h3 style="font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;margin:14px 0 4px">Defensa propuesta</h3>${props.map(filaProp).join("")}` : ""}
-    <div class="btns" style="margin-top:14px"><button class="btn ok" onclick="triage('${esc(id)}','fp')">No es amenaza</button><button class="btn pri" onclick="triage('${esc(id)}','real')">Es un ataque</button><button class="btn" onclick="cerrarHoja()">Cerrar</button></div>
+    <div class="btns" style="margin-top:14px">${PUEDE ? `<button class="btn ok" onclick="triage('${esc(id)}','fp')">No es amenaza</button><button class="btn pri" onclick="triage('${esc(id)}','real')">Es un ataque</button>` : ""}<button class="btn" onclick="cerrarHoja()">Cerrar</button></div>
     <div class="dim" style="font-size:11.5px;margin-top:8px">«No es amenaza» enseña a SAURON a no volver a alertar por este caso. «Es un ataque» guarda sus indicadores en la memoria de amenazas.</div>`;
   $("#hoja").classList.add("on");
 }
@@ -191,9 +192,10 @@ function defensa() {
   $("#vista").innerHTML = `${recarga()}
     <div class="card"><h3>🛡️ Esperan tu decisión (${D.propuestas.length})</h3>${D.propuestas.length ? "" : `<div class="vacio">Nada pendiente.</div>`}</div>
     ${D.propuestas.map(filaProp).join("")}
-    <div class="card"><h3>Bloquear una IP ahora</h3><input class="txt" id="ipMan" inputmode="decimal" placeholder="IP pública, p. ej. 203.0.113.10" autocomplete="off">
+    ${PUEDE ? "" : `<div class="card muted" style="font-size:13px">Tu rol es <b>solo lectura</b>: ves todo, pero las acciones las ejecuta un operador.</div>`}
+    <div class="card" ${PUEDE ? "" : 'hidden'}><h3>Bloquear una IP ahora</h3><input class="txt" id="ipMan" inputmode="decimal" placeholder="IP pública, p. ej. 203.0.113.10" autocomplete="off">
       <div class="btns"><button class="btn pri" onclick="bloquearManual()">Bloquear 24 h</button></div><div class="dim" style="font-size:11.5px;margin-top:6px">SAURON rechaza IPs internas y las de la lista protegida.</div></div>
-    <div class="card"><h3>Acciones activas y recientes</h3>${(D.acciones || []).length ? (D.acciones || []).slice(0, 25).map((r) => `<div class="fila"><div class="t"><b>${esc(ACC[r.accion] || r.accion)}: ${esc(r.objetivo)}</b><small>${esc(r.estado)} · ${hora(r.ts)}${r.vence && r.estado === "ejecutada" ? " · vence " + hora(r.vence) : ""}</small></div>${r.estado === "ejecutada" ? `<button class="btn peq" onclick="operar('deshacer','${esc(r.id)}','deshacer ${esc(ACC[r.accion] || r.accion)} ${esc(r.objetivo)}')">Deshacer</button>` : ""}</div>`).join("") : `<div class="vacio">Sin acciones.</div>`}</div>
+    <div class="card"><h3>Acciones activas y recientes</h3>${(D.acciones || []).length ? (D.acciones || []).slice(0, 25).map((r) => `<div class="fila"><div class="t"><b>${esc(ACC[r.accion] || r.accion)}: ${esc(r.objetivo)}</b><small>${esc(r.estado)} · ${hora(r.ts)}${r.vence && r.estado === "ejecutada" ? " · vence " + hora(r.vence) : ""}${r.por ? " · por " + esc(r.por.split("@")[0]) : ""}</small></div>${r.estado === "ejecutada" && PUEDE ? `<button class="btn peq" onclick="operar('deshacer','${esc(r.id)}','deshacer ${esc(ACC[r.accion] || r.accion)} ${esc(r.objetivo)}')">Deshacer</button>` : ""}</div>`).join("") : `<div class="vacio">Sin acciones.</div>`}</div>
     <div class="card"><h3>Agentes</h3>${(D.agentes || []).map((a) => `<div class="fila"><span class="punto ${a.activo ? "" : "mal"}"></span><div class="t"><b>${esc(AG[a.id] || a.id)}</b><small>${a.auto ? "automático" : "propone"} · conector ${a.conector ? "disponible" : "sin credencial"} · ${a.acciones || 0} acciones</small></div></div>`).join("")}
       <div class="dim" style="font-size:11.5px;margin-top:6px">Máximo ${(D.limites || {}).max_acciones_hora || 5} acciones automáticas por hora · bloqueos de ${(D.limites || {}).bloqueo_horas || 24} h · ${ej.length} ejecutadas recientes.</div></div>`;
 }
@@ -229,7 +231,8 @@ function mas() {
     <div class="card"><h3>🪤 Señuelos (últimos contactos)</h3>${s.length ? s.slice(0, 12).map((x) => `<div class="fila"><div class="t"><b>${esc(x.srcip)} → ${esc(x.servicio)} (${esc(x.puerto)})</b><small>${hora(x.ts)} · ${esc(x.tipo)}${x.usuario ? " · usuario " + esc(x.usuario) : ""}</small></div></div>`).join("") : `<div class="vacio">Nadie ha tocado las trampas.</div>`}</div>
     <div class="card"><h3>Postura del AD · ${p.nota}/100</h3>${(p.hallazgos || []).slice(0, 8).map((h) => `<div class="det s${h.sev}"><b>${esc(h.titulo)}</b><small>${esc(h.accion || "")}</small></div>`).join("")}</div>
     <div class="card"><h3>Avisos</h3><div class="muted" style="font-size:13px">Teams ${D.avisos && D.avisos.teams ? "activo (canal SAURON - Alertas)" : "apagado"} · umbral ${D.avisos ? D.avisos.umbral : "—"}</div>
-      <div class="btns"><button class="btn" onclick="resumenAhora()">Enviar el resumen diario ahora</button><a class="btn" href="/" style="text-decoration:none">Abrir la consola completa</a></div></div>`;
+      <div class="btns">${PUEDE ? `<button class="btn" onclick="resumenAhora()">Enviar el resumen diario ahora</button>` : ""}<a class="btn" href="/" style="text-decoration:none">Abrir la consola completa</a></div></div>
+    ${YO && YO.activo ? `<div class="card"><h3>Sesión</h3><div style="font-size:14px"><b>${esc(YO.nombre)}</b><div class="muted" style="font-size:12.5px">${esc(YO.correo)} · ${ROLN[YO.rol] || esc(YO.rol)}</div></div><div class="btns"><a class="btn" href="/auth/salir" style="text-decoration:none">Cerrar sesión</a></div></div>` : ""}`;
 }
 async function resumenAhora() { try { await post("/api/salud/resumen", {}); toast("Resumen enviado al canal de Teams."); } catch (e) { toast("No se pudo: " + e.message, 5000); } }
 
@@ -240,6 +243,8 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden && Da
 (async () => {
   const h = decodeURIComponent(location.hash.slice(1));
   if (["incidentes", "defensa", "anci", "mas"].includes(h)) vista = h;
+  try { const r = await fetch("/auth/yo", { cache: "no-store" }); if (r.ok) { YO = await r.json(); PUEDE = !!YO.puede_operar;
+    if (YO.activo) $(".sub").textContent = `${YO.nombre.split(" ")[0]} · ${ROLN[YO.rol] || YO.rol}`; } } catch (e) {}
   await cargar();
   if (vista !== "inicio") ir(vista);
   const m = h.match(/^inc=(.+)$/); if (m) { ir("incidentes"); verInc(m[1]); }

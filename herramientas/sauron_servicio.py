@@ -46,9 +46,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sauron_defensa
 import sauron_sigma
 import sauron_exposicion
-import sauron_salud  # noqa: E402  (inteligencia de IP, avisos, agentes de defensa y aprendizaje)
+import sauron_salud
+import sauron_auth  # noqa: E402  (inteligencia de IP, avisos, agentes de defensa y aprendizaje)
 
-VERSION = "1.7.0"
+VERSION = "1.8.0"
 CASA = os.path.join(os.path.expanduser("~"), ".sauron")
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ORIGENES_BASE = ["https://noctumbria.github.io", "null", "http://127.0.0.1", "http://localhost"]
@@ -2060,6 +2061,8 @@ class Servicio:
         self.exposicion = sauron_exposicion.Exposicion(self, ec, CASA, ps_remoto) if ec.get("activo", True) else None
         sauron_salud.log = log
         self.salud = sauron_salud.Salud(self, CASA)
+        sauron_auth.log = log
+        self.auth = sauron_auth.Auth(self, cfg.get("acceso"), CASA)
 
     def estado(self):
         return {"ok": True, "version": VERSION, "equipo": socket.gethostname(), "desde": self.inicio, "seq": self.flujo.seq,
@@ -2116,6 +2119,55 @@ def crear_manejador(srv, origenes, hosts=("127.0.0.1", "localhost")):
         def _json(self, codigo, obj, o):
             self._enviar(codigo, json.dumps(obj, ensure_ascii=False, default=str).encode("utf-8"), "application/json; charset=utf-8", o)
 
+        # --- acceso con Microsoft Entra ID: lo que llega por el proxy HTTPS exige sesión; lo local (motor, vigilante) no
+        def _por_proxy(self):
+            return bool(self.headers.get("X-Forwarded-For"))
+
+        def _usuario(self):
+            if not srv.auth.activo or not self._por_proxy():
+                return {"correo": "local", "nombre": "SAURON (interno)", "rol": "admin"}
+            return srv.auth.sesion(self.headers.get("Cookie"))
+
+        def _redir(self, url, cookie=None):
+            self.send_response(302)
+            self.send_header("Location", url)
+            if cookie:
+                self.send_header("Set-Cookie", cookie)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def _rutas_acceso(self, u, o):
+            """/auth/login, /auth/callback, /auth/salir y /auth/yo. Devuelve True si atendió la petición."""
+            q = urllib.parse.parse_qs(u.query)
+            if u.path == "/auth/login":
+                if not srv.auth.activo:
+                    self._redir("/")
+                else:
+                    self._redir(srv.auth.url_login((q.get("vuelta") or ["/"])[0]))
+                return True
+            if u.path == "/auth/callback":
+                try:
+                    cookie, vuelta, _ = srv.auth.callback(u.query)
+                    self._redir(vuelta, cookie)
+                except Exception as e:
+                    msg = html.escape(str(e) if isinstance(e, PermissionError) else "No se pudo validar el inicio de sesión con Microsoft.")
+                    self._enviar(403, sauron_auth.PAGINA_ERROR.replace("__MSG__", msg).encode(), "text/html; charset=utf-8", o)
+                return True
+            if u.path == "/auth/salir":
+                srv.auth.cerrar(self.headers.get("Cookie"))
+                self._redir("/auth/login" if srv.auth.activo else "/", "sauron_sesion=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0")
+                return True
+            if u.path == "/auth/yo":
+                usr = self._usuario()
+                if not usr:
+                    self._json(401, {"error": "sin sesión"}, o)
+                else:
+                    self._json(200, {"correo": usr["correo"], "nombre": usr["nombre"], "rol": usr["rol"], "activo": srv.auth.activo,
+                                     "puede_operar": sauron_auth.Auth.puede(usr, "operar")}, o)
+                return True
+            return False
+
         def do_POST(self):
             o = self._origen()
             if not o:
@@ -2130,6 +2182,14 @@ def crear_manejador(srv, origenes, hosts=("127.0.0.1", "localhost")):
             except ValueError:
                 return self._json(400, {"error": "JSON inválido"}, o)
             del_motor = self.headers.get("X-Sauron-Token") == srv.defensa.token
+            usr = self._usuario()
+            if not del_motor and self._por_proxy():
+                if not usr:
+                    return self._json(401, {"error": "inicia sesión con tu cuenta de Microsoft"}, o)
+                if not sauron_auth.Auth.puede(usr, "operar"):
+                    return self._json(403, {"error": f"tu rol ({usr['rol']}) es de solo lectura: no puedes ejecutar acciones"}, o)
+            if usr and isinstance(datos, dict):
+                datos["_por"] = usr.get("correo")
             if partes == ["api", "motor"]:
                 if not del_motor:
                     return self._json(403, {"error": "solo el motor de SAURON"}, o)
@@ -2159,6 +2219,14 @@ def crear_manejador(srv, origenes, hosts=("127.0.0.1", "localhost")):
                 return self._json(403, {"error": "origen no permitido"}, None)
             u = urllib.parse.urlparse(self.path)
             q = urllib.parse.parse_qs(u.query)
+            if u.path.startswith("/auth/") and self._rutas_acceso(u, o):
+                return
+            publico = u.path in ("/favicon.ico", "/apple-touch-icon.png", "/icono-192.png", "/icono-512.png", "/icono.svg", "/sw.js",
+                                 "/manifest.webmanifest", "/manifest-beta.webmanifest", "/manifest-movil.webmanifest") or u.path.startswith("/img/")
+            if not publico and not self._usuario():
+                if u.path.startswith("/api/"):
+                    return self._json(401, {"error": "inicia sesión con tu cuenta de Microsoft"}, o)
+                return self._redir("/auth/login?vuelta=" + urllib.parse.quote(self.path))
             if u.path.startswith("/img/") and re.fullmatch(r"/img/[\w.-]+\.(png|svg|ico)", u.path):
                 estaticos[u.path] = (u.path.lstrip("/"), {"png": "image/png", "svg": "image/svg+xml", "ico": "image/x-icon"}[u.path.rsplit(".", 1)[1]])
             if u.path in estaticos:

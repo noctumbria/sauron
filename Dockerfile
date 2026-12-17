@@ -3,7 +3,7 @@ FROM python:3.13-slim
 RUN apt-get update \
  && apt-get install -y --no-install-recommends nodejs openssh-client ca-certificates tzdata tini \
  && rm -rf /var/lib/apt/lists/*
-RUN pip install --no-cache-dir ldap3 pywinrm pypsrp pyyaml
+RUN pip install --no-cache-dir ldap3 pywinrm pypsrp pyyaml cryptography
 ENV TZ=America/Santiago HOME=/data PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 WORKDIR /app
 COPY . /app

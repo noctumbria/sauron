@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'self' http://127.0.0.1:* http://localhost:*; font-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'self'; manifest-src 'self'; form-action 'none'; base-uri 'none'">
-<script>window.SAURON_EDICION = "oficial"; window.SAURON_VERSION = "1.7.0";</script>
+<script>window.SAURON_EDICION = "oficial"; window.SAURON_VERSION = "1.8.0";</script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SAURON OFICIAL · Centro de Operaciones de Seguridad</title>
 <meta name="description" content="SAURON convierte miles de líneas de registros (firewall, dominio, Microsoft 365, antivirus, Linux) en incidentes con su historia de ataque. Corre en el navegador, sin red.">
@@ -564,6 +564,13 @@ nav.tabs button.on { border-bottom-color: var(--accent); }
 .cob-faltas ol { margin: 6px 0 0 18px; padding: 0; display: grid; gap: 3px; }
 .cob-t td { vertical-align: top; }
 .cob-t a { color: #ffb3ba; }
+
+/* ---------- sesión de Microsoft */
+.usuario-chip { display: flex; align-items: center; gap: 8px; font-size: 12.5px; padding: 5px 10px; border: 1px solid var(--borde, #3a2526); border-radius: 99px; margin-right: 8px; white-space: nowrap; }
+.usuario-chip b { font-size: 11px; padding: 1px 7px; border-radius: 99px; border: 1px solid #c93040; color: #ffb3ba; }
+.usuario-chip b.rol-lector { border-color: #6aa9d6; color: #a9cff0; }
+.usuario-chip a { color: #ffb3ba; text-decoration: none; }
+body.rol-lector #t-defensa button.pri, body.rol-lector #t-defensa .btn.pri, body.rol-lector .triage, body.rol-lector [data-op] { display: none !important; }
 
 </style>
 </head>
@@ -5072,6 +5079,16 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
     V.vivo.onEstado = () => { pintarVivo(); if (est.tab === "vivo") renderVivo(); };
     V.vivo.onNombres = () => { if (est.modo === "vivo") programarVivo(); };
     V.vivo.onSigma = () => { if (est.modo === "vivo") programarVivo(); };
+    // sesión de Microsoft Entra ID: nombre, rol y salir (solo cuando el servidor exige inicio de sesión)
+    fetch("/auth/yo", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then((u) => {
+      if (!u || !u.activo) return;
+      const ROL = { admin: "Administrador", operador: "Operador", lector: "Solo lectura" };
+      const c = document.createElement("div");
+      c.className = "usuario-chip";
+      c.innerHTML = `<span>${esc(u.nombre)}</span><b class="rol-${esc(u.rol)}">${ROL[u.rol] || esc(u.rol)}</b><a href="/auth/salir" title="Cerrar sesión">Salir</a>`;
+      const ref = $("#bAjustes"); ref.parentNode.insertBefore(c, ref);
+      if (!u.puede_operar) document.body.classList.add("rol-lector");
+    }).catch(() => {});
     V.vivo.onDefensa = () => { pintarBadgeDefensa(); if (est.tab === "defensa" && !document.activeElement.closest("#t-defensa")) renderDefensa(); };
     V.vivo.onInventario = () => {
       if (priv.activo) construirMascara();
