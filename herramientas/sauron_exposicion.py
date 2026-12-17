@@ -346,12 +346,21 @@ class Exposicion(threading.Thread):
                         continue
                     fix = rels[rel]
                     comp = "kernel en uso" if fuente == "linux" else fuente
+                    externo = re.search(r"\+deb(sury|\w*org)", tiene or "")
+                    if externo:
+                        # paquete de un repositorio externo (p. ej. Sury para PHP): Debian no lo cubre.
+                        # Se compara la versión original del programa con la que la alerta indica como corregida.
+                        est, fix, nota = self._externo(a, tiene, fuente)
+                        items.append({"grupo": "Servidores Linux", "equipo": srv, "ip": x.get("ip"), "componente": f"{comp} (repositorio externo)",
+                                      "cve": c, "tenemos": tiene, "corrige": fix, "estado": est, "nota": nota,
+                                      "accion": f"{srv}: actualizar {fuente} desde su repositorio externo a {fix} o superior." if est == "vulnerable" else ""})
+                        continue
                     if fix == "no-afectado":
                         est = "protegido"
                         nota = "Debian indica que esta versión no está afectada."
                     elif fix is None:
                         est = "sin_parche"
-                        nota = f"Debian {rel} todavía no publica la corrección."
+                        nota = f"Debian {rel} todavía no publica la corrección: SAURON lo revisa cada 12 h."
                     elif cmp_debian(tiene, fix) >= 0:
                         est = "protegido"
                         nota = ""
@@ -363,6 +372,20 @@ class Exposicion(threading.Thread):
                                   "tenemos": tiene, "corrige": fix if fix not in (None, "no-afectado") else "", "estado": est, "nota": nota,
                                   "accion": self._accion_linux(srv, fuente, est, x)})
         return self._fusionar(items)
+
+    @staticmethod
+    def _externo(a, tiene, fuente):
+        """Versión original (8.2.36) frente a la que la alerta da como corregida para esa rama (8.2.37)."""
+        up = re.sub(r"^\d+:", "", tiene).split("-")[0].split("+")[0]
+        rama = ".".join(up.split(".")[:2])
+        texto = " ".join(f"{p.get('p', '')} {p.get('v', '')}" for p in a.get("productos") or [])
+        cand = sorted({v for v in re.findall(r"\b(" + re.escape(rama) + r"\.\d+)\b", texto)}, key=lambda v: [int(n) for n in v.split(".")])
+        if not cand:
+            return "sin_dato", "", "Viene de un repositorio externo y la alerta no indica la versión corregida de esta rama."
+        fix = cand[-1]
+        if cmp_puntos(up, fix) >= 0:
+            return "protegido", fix, f"Repositorio externo: la versión {up} ya incluye la corrección ({fix})."
+        return "vulnerable", fix, f"Repositorio externo: tiene {up} y la alerta indica {fix} como corregida."
 
     @staticmethod
     def _accion_linux(srv, fuente, est, x):
