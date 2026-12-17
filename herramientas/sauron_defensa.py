@@ -552,21 +552,14 @@ class Conectores:
         return f"{ip} quitada del grupo {grupo}"
 
     # --- Bitdefender: aislar un equipo de la red (sigue hablando solo con GravityZone)
-    def _bd(self, metodo, params):
-        import base64
+    def _bd(self, metodo, params, api="incidents"):
+        """GravityZone: aislar y liberar están en el módulo Incidents (la key de SAURON tiene Network + Incidents)."""
+        import sauron_servicio
         b = self.cfg.get("bitdefender") or {}
         if not b.get("clave"):
-            raise SinConector("falta defensa.bitdefender.clave (API key con permiso de red)")
-        url = self.srv.secretos.obtener(b.get("url") or ((self.srv.cfg.get("fuentes") or {}).get("bitdefender") or {}).get("url")).rstrip("/")
-        clave = self.srv.secretos.obtener(b["clave"])
-        body = json.dumps({"jsonrpc": "2.0", "method": metodo, "params": params, "id": "sauron-defensa"}).encode()
-        r = urllib.request.Request(url + "/v1.0/jsonrpc/network", data=body, method="POST",
-                                   headers={"Content-Type": "application/json", "Authorization": "Basic " + base64.b64encode((clave + ":").encode()).decode()})
-        with urllib.request.urlopen(r, timeout=30) as x:
-            j = json.loads(x.read())
-        if j.get("error"):
-            raise RuntimeError(str(j["error"])[:200])
-        return j.get("result")
+            raise SinConector("falta defensa.bitdefender.clave (API key con Network e Incidents)")
+        url = self.srv.secretos.obtener(b.get("url") or ((self.srv.cfg.get("fuentes") or {}).get("bitdefender") or {}).get("url"))
+        return sauron_servicio.gz_rpc(url, self.srv.secretos.obtener(b["clave"]), api, metodo, params, timeout=30)
 
     def _id_equipo(self, nombre):
         eqs = [e for e in self.srv.fichas.get("bitdefender") or [] if e["nombre"].split(".")[0].lower() == nombre.lower() and e.get("protegido") and e.get("id")]

@@ -47,7 +47,7 @@ import sauron_defensa
 import sauron_sigma
 import sauron_exposicion  # noqa: E402  (inteligencia de IP, avisos, agentes de defensa y aprendizaje)
 
-VERSION = "1.4.2"
+VERSION = "1.4.3"
 CASA = os.path.join(os.path.expanduser("~"), ".sauron")
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ORIGENES_BASE = ["https://noctumbria.github.io", "null", "http://127.0.0.1", "http://localhost"]
@@ -494,6 +494,29 @@ $fil = foreach ($e in @($ev + $sys + $psl + $def)) {
 
 
 RECHAZO_CREDENCIAL = ("credentials were rejected", "Failed to authenticate", "logon failure", "401")
+
+
+def gz_rpc(url, clave, api, metodo, params, timeout=60):
+    """JSON-RPC de GravityZone. Las service keys van en «X-API-Key»; las API keys de usuario (Mi cuenta) en Basic.
+    Se prueba la primera forma y, si GravityZone la rechaza, la segunda."""
+    import base64 as _b64
+    body = json.dumps({"jsonrpc": "2.0", "method": metodo, "params": params, "id": "sauron"}).encode()
+    cabeceras = [{"X-API-Key": clave}, {"Authorization": "Basic " + _b64.b64encode((clave + ":").encode()).decode()}]
+    ultimo = None
+    for h in cabeceras:
+        r = urllib.request.Request(f"{url.rstrip('/')}/v1.0/jsonrpc/{api}", data=body, headers=dict(h, **{"Content-Type": "application/json"}))
+        try:
+            with urllib.request.urlopen(r, timeout=timeout) as x:
+                j = json.load(x)
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 403):
+                ultimo = e
+                continue
+            raise
+        if "error" in j:
+            raise RuntimeError((j["error"].get("data") or {}).get("details") or j["error"].get("message", "error de API"))
+        return j.get("result") or {}
+    raise RuntimeError(f"GravityZone rechazó la key ({ultimo})")
 
 
 def ps_remoto(host, usuario, clave, script, timeout=100):
@@ -1006,13 +1029,7 @@ class Bitdefender(Fuente):
         self.estado["detalle"] = "API · cuarentenas e inventario de equipos"
 
     def rpc(self, api, metodo, params):
-        body = json.dumps({"jsonrpc": "2.0", "method": metodo, "params": params, "id": "sauron"}).encode()
-        r = urllib.request.Request(f"{self.url}/v1.0/jsonrpc/{api}", data=body, headers={"X-API-Key": self.clave, "Content-Type": "application/json"})
-        with urllib.request.urlopen(r, timeout=60) as x:
-            j = json.load(x)
-        if "error" in j:
-            raise RuntimeError(j["error"].get("message", "error de API"))
-        return j.get("result") or {}
+        return gz_rpc(self.url, self.clave, api, metodo, params)
 
     def ciclo(self):
         lineas = []
