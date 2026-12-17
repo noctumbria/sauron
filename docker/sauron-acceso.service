@@ -1,0 +1,6 @@
+[Unit]
+Description=SAURON: IPs actuales de los equipos autorizados a la consola
+After=docker.service nftables.service
+[Service]
+Type=oneshot
+ExecStart=/bin/sh /opt/sauron/codigo/docker/acceso_equipos.sh

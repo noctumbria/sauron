@@ -1,0 +1,7 @@
+[Unit]
+Description=Actualiza cada 2 minutos los equipos autorizados a la consola de SAURON
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=2min
+[Install]
+WantedBy=timers.target
