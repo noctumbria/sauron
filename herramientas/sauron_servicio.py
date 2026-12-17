@@ -45,9 +45,10 @@ from xml.etree import ElementTree as ET
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sauron_defensa
 import sauron_sigma
-import sauron_exposicion  # noqa: E402  (inteligencia de IP, avisos, agentes de defensa y aprendizaje)
+import sauron_exposicion
+import sauron_salud  # noqa: E402  (inteligencia de IP, avisos, agentes de defensa y aprendizaje)
 
-VERSION = "1.4.4"
+VERSION = "1.5.0"
 CASA = os.path.join(os.path.expanduser("~"), ".sauron")
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ORIGENES_BASE = ["https://noctumbria.github.io", "null", "http://127.0.0.1", "http://localhost"]
@@ -1989,6 +1990,8 @@ class Servicio:
         sauron_exposicion.log = log
         ec = cfg.get("exposicion") or {}
         self.exposicion = sauron_exposicion.Exposicion(self, ec, CASA, ps_remoto) if ec.get("activo", True) else None
+        sauron_salud.log = log
+        self.salud = sauron_salud.Salud(self, CASA)
 
     def estado(self):
         return {"ok": True, "version": VERSION, "equipo": socket.gethostname(), "desde": self.inicio, "seq": self.flujo.seq,
@@ -2068,6 +2071,8 @@ def crear_manejador(srv, origenes, hosts=("127.0.0.1", "localhost")):
                 return self._json(200, srv.defensa.operar(datos.get("op"), datos.get("id"), datos), o)
             if partes == ["api", "aprendizaje"]:
                 return self._json(200, srv.defensa.aprender(datos.get("op"), datos), o)
+            if partes == ["api", "salud", "resumen"]:  # envía el resumen diario ahora (prueba)
+                return self._json(200, {"enviado": srv.salud.resumen(forzar=True)}, o)
             return self._json(404, {"error": "ruta desconocida"}, o)
 
         def do_OPTIONS(self):
@@ -2178,6 +2183,7 @@ def main():
         srv.sigma.start()
     if srv.exposicion:
         srv.exposicion.start()
+    srv.salud.start()
 
     def guardar_periodico():  # la tarea programada se detiene sin aviso: se guarda cada 2 min
         while True:

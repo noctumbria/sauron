@@ -62,6 +62,25 @@ Es la misma arquitectura de los SOC comerciales: **un colector instalado** cerca
   - **Ataque confirmado:** «Escalado» o «Contenido» guardan sus IP, dominios y hashes en la memoria de amenazas, que se vigila siempre.
   - **Precisión:** se mide según tu triage.
 
+## Salud propia y resumen diario (1.5)
+
+`herramientas/sauron_salud.py` cubre dos cosas:
+
+- **SAURON se vigila a sí mismo.** Avisa en Teams en estos casos, y otra vez cuando se recuperan:
+  - una fuente deja de entregar datos;
+  - el motor 24/7 se detiene;
+  - un conector de defensa deja de estar disponible;
+  - una acción de defensa falla.
+
+  Si el servidor entero no responde, avisa `docker/vigilante.sh` con el mismo webhook.
+- **Resumen diario** (08:00 por defecto) con las últimas 24 horas:
+  - incidentes por severidad y los cinco más graves;
+  - acciones de defensa;
+  - alertas nuevas de la ANCI y equipos expuestos;
+  - postura del AD frente al día anterior, eventos analizados y estado de las fuentes.
+
+  `POST /api/salud/resumen` lo envía en el momento. Se configura en `avisos.salud` y `avisos.resumen`.
+
 ## En un servidor, con Docker (1.4)
 
 Para un SOC 24/7, SAURON corre en un servidor Linux siempre encendido y no en un notebook.
@@ -191,6 +210,7 @@ python herramientas/sauron_servicio.py --probar
 
 ## Versiones
 
+- **1.5.0 (17-12-2026):** salud propia (avisos si algo de SAURON falla y cuando se recupera) y resumen diario en Teams. 1.4.1–1.4.4: PowerShell Remoting para leer los DC con una cuenta de solo lectura; aislamiento por el módulo Incidents de GravityZone.
 - **1.4.0 (17-12-2026):** SAURON corre en un servidor con Docker. AD por LDAPS, syslog del firewall desde archivo con filtro de entrada, vigilante de reinicio, y lista de equipos que nunca se bloquean.
 - **1.3.0 (17-12-2026):** exposición real a cada alerta del CSIRT: versión instalada frente a la versión que corrige (tracker de Debian y MSRC), equipo por equipo y con la acción a tomar.
 - **1.2.0 (17-12-2026):** reglas Sigma de la comunidad (unas 1.500 activas), evaluadas en la consola y en el motor 24/7. El colector de los DC lee también PowerShell, Defender y los campos que piden las reglas, ahora en segundos.
