@@ -11,7 +11,7 @@
 
   // ------------------------------------------------------------------ MITRE ATT&CK
   const TACTICAS = {
-    TA0043: { n: "Reconocimiento", o: 1 }, TA0001: { n: "Acceso inicial", o: 3 }, TA0002: { n: "Ejecución", o: 4 },
+    TA0043: { n: "Reconocimiento", o: 1 }, TA0042: { n: "Desarrollo de recursos", o: 1 }, TA0001: { n: "Acceso inicial", o: 3 }, TA0002: { n: "Ejecución", o: 4 },
     TA0003: { n: "Persistencia", o: 5 }, TA0004: { n: "Escalada de privilegios", o: 6 }, TA0005: { n: "Evasión de defensas", o: 7 },
     TA0006: { n: "Acceso a credenciales", o: 2 }, TA0007: { n: "Descubrimiento", o: 9 }, TA0008: { n: "Movimiento lateral", o: 10 },
     TA0009: { n: "Recolección", o: 11 }, TA0011: { n: "Comando y control", o: 12 }, TA0010: { n: "Exfiltración", o: 13 },

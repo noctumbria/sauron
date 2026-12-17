@@ -90,6 +90,23 @@ También puedes usar `SAURON.cmd`: levanta el colector, si no está corriendo, y
 | VirusTotal (opcional) | API v3 con cuota | Reputación de IP, dominios y hashes |
 | CSIRT Nacional (ANCI) | RSS público cada 30 min | Alertas de vulnerabilidades (CVE, CVSS, productos y versiones) y campañas fraudulentas, cruzadas con el inventario |
 
+## Reglas Sigma de la comunidad (1.2)
+
+SAURON evalúa las reglas de [SigmaHQ](https://github.com/SigmaHQ/sigma), el estándar abierto de reglas de detección, además de sus detectores propios.
+
+- **Al día solo:** `herramientas/sauron_sigma.py` revisa cada 24 h la última versión publicada en GitHub, la convierte y la sirve en `/api/sigma`. Requiere PyYAML.
+- **Mismo motor en los dos lados:** `js/sigma.js` evalúa las reglas en la consola y en el motor 24/7.
+  - Soporta selecciones por campo y por palabras clave, los modificadores habituales (`contains`, `startswith`, `endswith`, `all`, `re`, `windash`, `cidr`, `exists`, comparaciones) y condiciones con `and`, `or`, `not`, `1 of` y `all of`.
+  - Las reglas con agregaciones o codificaciones no se cargan.
+- **Qué evalúa:** registros de seguridad, sistema, PowerShell (4104) y Defender de Windows; procesos (4688, con los nombres de campo de Sysmon); Linux por palabras clave.
+- **El colector se adapta a las reglas:** lee los EventID y los campos que piden las reglas activas, salvo los de volumen excesivo.
+  - Recorre el registro del más nuevo al más antiguo hasta su marca, lo que toma segundos incluso en un DC.
+  - Los scripts largos van por la entrada estándar de WinRM.
+- **Filtro:** por defecto, nivel medio o superior y estado estable o en prueba (sección `sigma` del config). `excluir` apaga reglas por id.
+- **En la consola:** cada detección muestra la regla, su nivel, su autor, sus falsos positivos conocidos y el enlace a la regla. El panel En vivo resume las reglas activas y las que se dispararon.
+- **Defensa:** una regla Sigma sube el puntaje del incidente y los avisos, pero sola no activa a los agentes de bloqueo.
+- **Licencia:** las reglas son de sus autores, bajo la Detection Rule License (DRL) 1.1. SAURON las descarga y muestra su autoría; no las redistribuye en este repositorio.
+
 ## Lo que detecta
 
 - **Credenciales:** fuerza bruta, password spraying, bombardeo MFA, contraseña errónea repetida (por ejemplo, una clave vieja guardada en un servicio) y acceso exitoso justo después.
@@ -141,9 +158,11 @@ python herramientas/sauron_servicio.py --probar
 - Sin Entra ID P1, Graph no entrega los inicios de sesión de la nube.
 - Las detecciones orientan la investigación: confirma cada hallazgo contra la evidencia original.
 - Para un SOC 24/7, el colector debe correr en un servidor siempre encendido y no en un notebook.
+- La cobertura de Sigma depende de lo que auditen los equipos. Sin auditoría de procesos con línea de comandos (o Sysmon), las reglas de procesos quedan cargadas pero sin datos.
 
 ## Versiones
 
+- **1.2.0 (17-12-2026):** reglas Sigma de la comunidad (unas 1.500 activas), evaluadas en la consola y en el motor 24/7. El colector de los DC lee también PowerShell, Defender y los campos que piden las reglas, ahora en segundos.
 - **1.1.0 (15-12-2026):** motor 24/7, agentes de ciberdefensa con simulación y resguardos, avisos a Teams, nombre y reputación de cada IP externa, aprendizaje por triage.
 - **1.0.0 (15-12-2026):** primera versión oficial. Separa la edición OFICIAL (datos reales) de la BETA (demostración). Incluye el monitoreo en vivo de 7 fuentes, la postura, las alertas del CSIRT Nacional cruzadas con el inventario y el catálogo KEV, el buscador, las fichas de entidades y la identificación de equipos por IP.
 - Antes de la 1.0 hubo versiones de desarrollo: VIGÍA 1.x (analizador de archivos) y SAURON 2.0 a 2.3 (servicio en tiempo real, Active Directory, grafo interactivo, buscador y ANCI).

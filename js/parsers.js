@@ -101,6 +101,8 @@
     4756: ["grupo-alta", "info"], 4740: ["bloqueo-cuenta", "info"], 7045: ["servicio", "info"], 4697: ["servicio", "info"],
     4698: ["tarea", "info"], 1102: ["log-borrado", "info"], 104: ["log-borrado", "info"], 4719: ["politica-auditoria", "info"],
     4672: ["privilegios", "info"], 4768: ["kerberos", "info"], 4771: ["auth", "falla"], 4776: ["ntlm", "info"],
+    4769: ["kerberos", "info"], 4688: ["proceso", "info"], 4104: ["powershell", "info"], 5136: ["ad-cambio", "info"],
+    4662: ["ad-acceso", "info"], 4738: ["cuenta-mod", "info"], 4699: ["tarea", "info"], 4702: ["tarea", "info"],
   };
   function winEvento(o, archivo, linea) {
     const id = Number(campo(o, "Id", "EventId", "EventID", "Event ID", "Id. del evento"));
@@ -128,6 +130,9 @@
         imagen: campo(o, "ImagePath", "ServiceFileName") },
     });
     if (e.srcHost === "-" ) e.srcHost = "";
+    // el evento original completo (con los campos extra que piden las reglas Sigma), sin copiarlo
+    if (o.Log || o.D) Object.defineProperty(e, "win", { value: o, enumerable: false, writable: true, configurable: true });
+    if (o.Log && !/^(security|system)$/i.test(o.Log)) e.tipo = id === 4104 ? "powershell" : /defender/i.test(o.Log) ? "antivirus" : e.tipo;
     if (id === 7045 && !e.extra.imagen) {
       const m = String(campo(o, "Message")).match(/[A-Z]:\\[^\s"]+\.(exe|dll|ps1|bat)/i);
       if (m) e.extra.imagen = m[0];

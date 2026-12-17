@@ -6,7 +6,7 @@ process.env.TZ = process.env.TZ || "America/Santiago";
 const fs = require("fs");
 const path = require("path");
 const RAIZ = path.join(__dirname, "..");
-for (const f of ["nucleo", "parsers", "detectores", "correlacion", "vivo"]) {
+for (const f of ["nucleo", "parsers", "detectores", "sigma", "correlacion", "vivo"]) {
   (0, eval)(fs.readFileSync(path.join(RAIZ, "js", f + ".js"), "utf8")); // eslint-disable-line no-eval
 }
 const V = globalThis.SAURON;
@@ -42,7 +42,9 @@ async function traer() {
 const firma = (d) => `${d.detector}|${String(d.titulo || "").toLowerCase().replace(/\d+([.,]\d+)?/g, "#")}`;
 
 async function analizar() {
-  const [ctx, nombres] = await Promise.all([pedir("/api/motor/contexto"), pedir("/api/nombres").catch(() => ({ ips: {} }))]);
+  const [ctx, nombres, sg] = await Promise.all([pedir("/api/motor/contexto"), pedir("/api/nombres").catch(() => ({ ips: {} })),
+    pedir("/api/sigma?firma=" + encodeURIComponent(V.sigma.firma)).catch(() => null)]);
+  if (sg && !sg.igual && sg.reglas) { V.sigma.cargar(sg); log(`reglas Sigma: ${V.sigma.reglas.length} activas (${sg.version})`); }
   est.ventanaH = ctx.ventana_horas || 6;
   const eventos = [...est.grupos.values()].flat().sort((a, b) => a.ts - b.ts);
   const enr = V.enriquecer(eventos);
@@ -58,6 +60,7 @@ async function analizar() {
     id: i.id, titulo: i.titulo, score: i.score, sev: i.banda.sev, ts: i.ts, tsFin: i.tsFin, fuentes: i.fuentes, tacticas: i.tacticas || [...new Set(i.detecciones.map((d) => d.tactica).filter(Boolean))],
     historia: (i.historia || "").slice(0, 400), p0: i.p0 ? { t: i.p0.t, v: i.p0.v } : null, origen: i.origen ? { t: i.origen.t, v: i.origen.v } : null,
     detecciones: i.detecciones.map((d) => ({ detector: d.detector, titulo: d.titulo, sev: d.sev, tactica: d.tactica, tecnica: d.tecnica, ts: d.ts, firma: firma(d),
+      sigma: d.sigma ? { id: d.sigma.id, url: d.sigma.url, nivel: d.sigma.nivel } : undefined,
       entidades: (d.entidades || []).filter(Boolean).filter((e) => e.v).map((e) => ({ t: e.t, v: e.v, rol: e.rol })) })),
   }));
   await pedir("/api/motor", { method: "POST", body: JSON.stringify({ incidentes: resumen, eventos: eventos.length, detecciones: dets.length, suprimidas: r.detecciones.length - dets.length }) });

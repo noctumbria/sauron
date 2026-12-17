@@ -182,5 +182,17 @@
   "inteligencia": {
     "listas_cada_h": 24,
     "rdap": true
+  },
+  "sigma": {
+    "_nota": "Reglas Sigma (SigmaHQ, licencia DRL 1.1). nivel_minimo: low | medium | high | critical. excluir: ids de reglas a apagar.",
+    "activo": true,
+    "paquete": "sigma_all_rules.zip",
+    "nivel_minimo": "medium",
+    "estados": [
+      "stable",
+      "test"
+    ],
+    "cada_h": 24,
+    "excluir": []
   }
 }

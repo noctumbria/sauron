@@ -43,9 +43,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from xml.etree import ElementTree as ET
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import sauron_defensa  # noqa: E402  (inteligencia de IP, avisos, agentes de defensa y aprendizaje)
+import sauron_defensa
+import sauron_sigma  # noqa: E402  (inteligencia de IP, avisos, agentes de defensa y aprendizaje)
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 CASA = os.path.join(os.path.expanduser("~"), ".sauron")
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ORIGENES_BASE = ["https://noctumbria.github.io", "null", "http://127.0.0.1", "http://localhost"]
@@ -395,34 +396,109 @@ class FortiGate(Fuente):
 
 # ---------------------------------------------------------------------- Controladores de dominio (WinRM)
 PS_EVENTOS = r"""
+# SAURON-COLECTOR (lectura de eventos; SAURON ignora este mismo script en el registro de PowerShell)
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 $ErrorActionPreference = 'SilentlyContinue'
-$ids = @(4624,4625,4648,4720,4722,4724,4725,4726,4728,4729,4732,4733,4740,4756,4757,4767,4719,1102,4697,4698,4771,4776)
-$cond = ($ids | ForEach-Object { "EventID=$_" }) -join ' or '
+$ids = @(__IDS_BASE__)
+$idsExtra = @(__IDS__)
+$idsSys = @(__IDS_SYS__)
+$cid = '__CAMPOS__' | ConvertFrom-Json   # campos extra que piden las reglas Sigma, por EventID ('*' = cualquiera)
+# Windows rechaza consultas con muchas condiciones: los EventID van en grupos de 20, todos sobre el mismo tramo
+function Rango($a) { if ($ult -gt 0) { "EventRecordID > $ult and EventRecordID <= $tope" } else { "EventRecordID <= $tope and TimeCreated[timediff(@SystemTime) <= __MS__]" } }
+function Leer-Grupos($lista, $max) {
+  $out = @()
+  for ($i = 0; $i -lt $lista.Count; $i += 20) {
+    $c = ($lista[$i..([Math]::Min($i + 19, $lista.Count - 1))] | ForEach-Object { "EventID=$_" }) -join ' or '
+    $out += @(Get-WinEvent -LogName Security -FilterXPath "*[System[($c) and $(Rango)]]" -MaxEvents $max -Oldest)
+  }
+  $out
+}
+# Lector rápido: del registro más nuevo hacia atrás hasta la marca, sin armar el texto de cada evento.
+# (Get-WinEvent con filtro obliga a Windows a recorrer el registro entero, y el de un DC pesa gigas.)
+function Leer-Rapido($log, $ult, $max, $quiero, $excluir, $desde) {
+  $lista = New-Object System.Collections.Generic.List[object]
+  $tope = [int64]$ult; $completo = $false; $n = 0
+  try {
+    $q = New-Object System.Diagnostics.Eventing.Reader.EventLogQuery($log, [System.Diagnostics.Eventing.Reader.PathType]::LogName)
+    $q.ReverseDirection = $true
+    $r = New-Object System.Diagnostics.Eventing.Reader.EventLogReader($q)
+  } catch { return @{ ev = @(); tope = $tope; completo = $true } }
+  while ($n -lt $max) {
+    $e = $r.ReadEvent()
+    if (-not $e) { $completo = $true; break }
+    $n++
+    if ($n -eq 1) { $tope = [int64]$e.RecordId }
+    if ($ult -gt 0 -and [int64]$e.RecordId -le $ult) { $completo = $true; break }
+    if ($ult -le 0 -and $e.TimeCreated -lt $desde) { $completo = $true; break }
+    $id = [int]$e.Id
+    if (($quiero -eq $null -or $quiero.ContainsKey($id)) -and -not ($excluir -and $excluir.ContainsKey($id))) { $lista.Add($e) }
+  }
+  $r.Dispose()
+  @{ ev = @($lista | Sort-Object RecordId); tope = $tope; completo = $completo }
+}
+$desde = (Get-Date).AddMilliseconds(-__MS__)
 $ult = __ULTIMO__
-if ($ult -gt 0) { $x = "*[System[($cond) and EventRecordID > $ult]]" } else { $x = "*[System[($cond) and TimeCreated[timediff(@SystemTime) <= __MS__]]]" }
-$ev = @(Get-WinEvent -LogName Security -FilterXPath $x -MaxEvents __MAX__ -Oldest | Sort-Object RecordId)  # del más antiguo al más nuevo: no se salta nada
-$sys = @()
+$quiero = @{}; foreach ($i in @($ids + $idsExtra)) { $quiero[[int]$i] = 1 }
+$rs = Leer-Rapido 'Security' $ult __RAPIDO__ $quiero $null $desde
+$tope = $rs.tope; $ev = $rs.ev; $leidos = 0
+if (-not $rs.completo -and $ult -gt 0) {
+  # Camino lento (solo para ponerse al día tras una caída): consulta filtrada desde la marca, en tramos
+  $ev = @(Leer-Grupos $ids __MAX__ | Sort-Object RecordId)  # del más antiguo al más nuevo: no se salta nada
+  $leidos = $ev.Count
+  if ($ev.Count -ge __MAX__) { $tope = [int64]$ev[-1].RecordId }  # el resto llega en el próximo ciclo
+  $ev = @($ev + @(Leer-Grupos @($idsExtra | Where-Object { $_ -notin $ids }) 500) | Sort-Object RecordId -Unique)
+}
+$qs = @{}; foreach ($i in $idsSys) { $qs[[int]$i] = 1 }
 $ultS = __ULTIMO_SYS__
-if ($ultS -gt 0) { $xs = "*[System[(EventID=7045 or EventID=104) and EventRecordID > $ultS]]" } else { $xs = "*[System[(EventID=7045 or EventID=104) and TimeCreated[timediff(@SystemTime) <= __MS__]]]" }
-$sys = @(Get-WinEvent -LogName System -FilterXPath $xs -MaxEvents 200 | Sort-Object RecordId)
-$fil = foreach ($e in @($ev + $sys)) {
+$rsS = Leer-Rapido 'System' $ultS 20000 $qs $null $desde; $sys = $rsS.ev
+# PowerShell (bloques de script, 4104) y Defender: solo si el equipo los registra
+$ultP = __ULTIMO_PS__
+$rsP = Leer-Rapido 'Microsoft-Windows-PowerShell/Operational' $ultP 3000 @{ 4104 = 1 } $null $desde; $psl = $rsP.ev
+$ultD = __ULTIMO_DEF__
+$rsD = Leer-Rapido 'Microsoft-Windows-Windows Defender/Operational' $ultD 2000 $null @{ 1151 = 1 } $desde; $def = $rsD.ev
+$propios = @{}
+$arriba = @{ TargetUserName = 1; TargetDomainName = 1; SubjectUserName = 1; IpAddress = 1; LogonType = 1; WorkstationName = 1; ServiceName = 1; ImagePath = 1; TaskName = 1; Status = 1 }  # ya van como campos propios
+$fil = foreach ($e in @($ev + $sys + $psl + $def)) {
   $x = [xml]$e.ToXml(); $d = @{}
   if ($x.Event.EventData) { foreach ($n in $x.Event.EventData.Data) { if ($n.Name) { $d[$n.Name] = [string]$n.'#text' } } }
   if ($x.Event.UserData) { foreach ($nd in $x.Event.UserData.ChildNodes) { foreach ($c in $nd.ChildNodes) { $d[$c.LocalName] = [string]$c.InnerText } } }
   if ($e.Id -eq 4776 -and ($d['Status'] -eq '0x0' -or -not $d['Status'])) { continue }
   if ($e.Id -eq 4624 -and ([string]$d['TargetUserName']).EndsWith('$')) { continue }
+  if ($e.Id -eq 4104) {  # los bloques del propio colector no son actividad sospechosa
+    $sb = [string]$d['ScriptBlockId']
+    if ($propios[$sb] -or ([string]$d['ScriptBlockText']).Contains('SAURON-COLECTOR')) { $propios[$sb] = 1; continue }
+    if (([string]$d['ScriptBlockText']).Length -gt 8000) { $d['ScriptBlockText'] = ([string]$d['ScriptBlockText']).Substring(0, 8000) }
+  }
   $grupo = ''; $miembro = $d['MemberName']
   if ($e.Id -in 4728,4729,4732,4733,4756,4757) { $grupo = $d['TargetUserName']; if (-not $miembro -or $miembro -eq '-') { try { $miembro = ([Security.Principal.SecurityIdentifier]$d['MemberSid']).Translate([Security.Principal.NTAccount]).Value } catch { $miembro = $d['MemberSid'] } } }
-  $tu = $d['TargetUserName']; if ($e.Id -eq 4776) { $tu = $d['TargetUserName'] }
-  [pscustomobject]@{ RecordId = $e.RecordId; Log = $e.LogName; TimeCreated = $e.TimeCreated.ToString('o'); Id = $e.Id; MachineName = $e.MachineName
+  $tu = $d['TargetUserName']
+  $lista = $cid."$($e.Id)"; if ($e.Id -notin 4624,4634,4776) { $lista = @($lista) + @($cid.'*') }
+  $sg = @{}; foreach ($k in $lista) { if ($k -and -not $arriba.ContainsKey($k) -and $d.ContainsKey($k) -and $d[$k] -ne $null -and $d[$k] -ne '') { $v = [string]$d[$k]; if ($v.Length -gt 2000 -and $k -ne 'ScriptBlockText') { $v = $v.Substring(0, 2000) }; $sg[$k] = $v } }
+  if ($e.LogName -ne 'Security' -and $e.LogName -ne 'System') { foreach ($k in $d.Keys) { if (-not $sg.ContainsKey($k) -and $d[$k]) { $v = [string]$d[$k]; if ($v.Length -gt 8000) { $v = $v.Substring(0, 8000) }; $sg[$k] = $v } } }
+  [pscustomobject]@{ RecordId = $e.RecordId; Log = $e.LogName; Provider = $e.ProviderName; TimeCreated = $e.TimeCreated.ToString('o'); Id = $e.Id; MachineName = $e.MachineName
     TargetUserName = $tu; TargetDomainName = $d['TargetDomainName']; SubjectUserName = $(if ($d['SubjectUserName']) { $d['SubjectUserName'] } else { $d['AccountName'] })
     IpAddress = $d['IpAddress']; LogonType = $d['LogonType']; WorkstationName = $(if ($d['WorkstationName']) { $d['WorkstationName'] } else { $d['Workstation'] })
     GroupName = $grupo; MemberName = $miembro; ServiceName = $d['ServiceName']; ImagePath = $(if ($d['ImagePath']) { $d['ImagePath'] } else { $d['ServiceFileName'] })
-    TaskName = $d['TaskName']; Status = $(if ($d['Status']) { $d['Status'] } else { $d['FailureReason'] }) }
+    TaskName = $d['TaskName']; Status = $(if ($d['Status']) { $d['Status'] } else { $d['FailureReason'] }); D = $sg }
 }
-@{ eventos = @($fil); leidos = $ev.Count; ultimo = $(if ($ev.Count) { $ev[-1].RecordId } else { $ult }); ultimo_sys = $(if ($sys.Count) { $sys[-1].RecordId } else { $ultS }) } | ConvertTo-Json -Depth 4 -Compress
+@{ eventos = @($fil); leidos = $leidos; ultimo = $(if ($tope -gt 0) { $tope } else { $ult }); ultimo_sys = $rsS.tope; ultimo_ps = $rsP.tope; ultimo_def = $rsD.tope } | ConvertTo-Json -Depth 5 -Compress
 """
+
+
+def ps_por_stdin(sesion, script):
+    """Corre un script de PowerShell largo por WinRM enviándolo por la entrada estándar.
+    run_ps lo pasa en la línea de comandos (tope de 8 KB); comprimirlo sería lo mismo que hace el malware."""
+    p = sesion.protocol
+    shell = p.open_shell(codepage=65001)
+    try:
+        # pywinrm junta los argumentos con espacios sin comillas: la orden va completa y entre comillas
+        cmd = p.run_command(shell, 'powershell -NoProfile -NonInteractive -Command "& ([ScriptBlock]::Create([Console]::In.ReadToEnd()))"')
+        p.send_command_input(shell, cmd, script.encode("utf-8"), end=True)
+        out, err, rc = p.get_command_output(shell, cmd)
+        p.cleanup_command(shell, cmd)
+    finally:
+        p.close_shell(shell)
+    return out, err, rc
 
 
 class Controladores(Fuente):
@@ -432,7 +508,7 @@ class Controladores(Fuente):
         import winrm  # noqa: F401  (pip install pywinrm)
         self.usuario = self.srv.secretos.obtener(self.cfg["usuario"])
         self.clave = self.srv.secretos.obtener(self.cfg["clave"])
-        self.marca = {ip: {"sec": 0, "sys": 0} for ip in self.cfg["servidores"]}
+        self.marca = {ip: {"sec": 0, "sys": 0, "ps": 0, "def": 0} for ip in self.cfg["servidores"]}
         # Hasta dónde se leyó cada DC: al reiniciar solo se lee lo que pasó mientras el servicio estuvo apagado
         self.archivo_marcas = os.path.join(CASA, "estado", "dc_marcas.json")
         try:
@@ -441,12 +517,30 @@ class Controladores(Fuente):
             if ahora() - g.get("t", 0) < float(self.cfg.get("historia_min", 60)) * 60:
                 for ip, m in (g.get("marcas") or {}).items():
                     if ip in self.marca:
-                        self.marca[ip] = {"sec": int(m.get("sec") or 0), "sys": int(m.get("sys") or 0)}
+                        self.marca[ip] = {k: int(m.get(k) or 0) for k in ("sec", "sys", "ps", "def")}
         except (OSError, ValueError):
             pass
         self.sesiones = {}
         self.cada_base = self.cada
         self.estado["detalle"] = "WinRM · eventos de seguridad de " + ", ".join(self.cfg["servidores"])
+
+    IDS_BASE = [4624, 4625, 4648, 4720, 4722, 4724, 4725, 4726, 4728, 4729, 4732, 4733, 4740, 4756, 4757, 4767, 4719, 1102, 4697, 4698, 4771, 4776]
+    IDS_SYS_BASE = [7045, 104]
+    # eventos que, si estuvieran auditados, inundarían el colector: Sigma no los pide a SAURON
+    IDS_EXCLUIDOS = {4634, 4656, 4658, 4660, 4663, 4673, 4674, 4690, 5145, 5156, 5157, 5158, 5447, 4957}
+
+    def requisitos(self):
+        """EventID y campos a leer: los de SAURON y los que piden las reglas Sigma activas."""
+        ids, ids_sys = set(self.IDS_BASE), set(self.IDS_SYS_BASE)
+        por_id = {}
+        sg = getattr(self.srv, "sigma", None)
+        if sg is not None and self.cfg.get("sigma", True):
+            excl = self.IDS_EXCLUIDOS | set(self.cfg.get("ids_excluidos") or [])
+            req = sg.requisitos_windows()
+            ids |= {i for i in req["ids"]["security"] if i not in excl}
+            ids_sys |= {i for i in req["ids"]["system"] if i not in excl}
+            por_id = req["campos"]
+        return sorted(ids), sorted(ids_sys), json.dumps(por_id).replace("'", "")
 
     def ciclo(self):
         import winrm
@@ -458,17 +552,25 @@ class Controladores(Fuente):
                     self.sesiones[ip] = winrm.Session(f"http://{ip}:5985/wsman", auth=(self.usuario, self.clave), transport="ntlm",
                                                       read_timeout_sec=120, operation_timeout_sec=100)
                 m = self.marca[ip]
+                ids, ids_sys, campos = self.requisitos()
                 ps = (PS_EVENTOS.replace("__ULTIMO__", str(m["sec"])).replace("__ULTIMO_SYS__", str(m["sys"]))
-                      .replace("__MS__", str(int(self.cfg.get("historia_min", 60)) * 60000)).replace("__MAX__", str(maximo)))
-                r = self.sesiones[ip].run_ps(ps)
-                if r.status_code != 0 and not r.std_out:
-                    raise RuntimeError(r.std_err.decode("utf-8", "replace")[:200])
-                j = json.loads(r.std_out.decode("utf-8-sig", "replace").strip() or "{}")
+                      .replace("__ULTIMO_PS__", str(m.get("ps", 0))).replace("__ULTIMO_DEF__", str(m.get("def", 0)))
+                      .replace("__IDS_BASE__", ",".join(map(str, self.IDS_BASE)))
+                      .replace("__IDS__", ",".join(map(str, ids))).replace("__IDS_SYS__", ",".join(map(str, ids_sys)))
+                      .replace("__CAMPOS__", campos)
+                      .replace("__MS__", str(int(self.cfg.get("historia_min", 60)) * 60000)).replace("__MAX__", str(maximo))
+                      .replace("__RAPIDO__", str(int(self.cfg.get("lectura_rapida", 8000)))))
+                out, err, rc = ps_por_stdin(self.sesiones[ip], ps)
+                if rc != 0 and not out:
+                    raise RuntimeError(err.decode("utf-8", "replace")[:200])
+                j = json.loads(out.decode("utf-8-sig", "replace").strip() or "{}")
                 evs = j.get("eventos") or []
                 if isinstance(evs, dict):
                     evs = [evs]
                 m["sec"] = int(j.get("ultimo") or m["sec"])
                 m["sys"] = int(j.get("ultimo_sys") or m["sys"])
+                m["ps"] = int(j.get("ultimo_ps") or m.get("ps", 0))
+                m["def"] = int(j.get("ultimo_def") or m.get("def", 0))
                 atrasado = atrasado or int(j.get("leidos") or 0) >= maximo
                 todos.extend(evs)
             except Exception as e:
@@ -1722,11 +1824,15 @@ class Servicio:
         sauron_defensa.log = log
         self.intel = sauron_defensa.Inteligencia(self)
         self.defensa = sauron_defensa.Defensa(self)
+        sauron_sigma.log = log
+        sc = cfg.get("sigma") or {}
+        self.sigma = sauron_sigma.ReglasSigma(self, sc, CASA) if sc.get("activo", True) else None
 
     def estado(self):
         return {"ok": True, "version": VERSION, "equipo": socket.gethostname(), "desde": self.inicio, "seq": self.flujo.seq,
                 "ventana_horas": self.cfg.get("ventana_horas", 24), "fuentes": [f.estado for f in self.fuentes],
-                "virustotal": bool(self.vt.key), "cuota": self.vt.cuota(), "vigilando": [], "consola": self.cfg.get("consola", {})}
+                "virustotal": bool(self.vt.key), "cuota": self.vt.cuota(), "vigilando": [], "consola": self.cfg.get("consola", {}),
+                "sigma": self.sigma.resumen() if self.sigma else None}
 
 
 def crear_manejador(srv, origenes):
@@ -1848,6 +1954,13 @@ def crear_manejador(srv, origenes):
                                         "rdap_pendientes": len(srv.intel.pendientes)}, o)
             if partes == ["defensa"]:
                 return self._json(200, srv.defensa.estado(), o)
+            if partes == ["sigma"]:  # reglas Sigma activas, ya convertidas; con ?firma= igual responde sin reglas
+                if not srv.sigma:
+                    return self._json(200, {"activo": False, "reglas": []}, o)
+                d = srv.sigma.publico()
+                if (q.get("firma") or [""])[0] == d["firma"]:
+                    return self._json(200, {"firma": d["firma"], "igual": True}, o)
+                return self._json(200, d, o)
             if partes == ["motor", "contexto"]:
                 return self._json(200, srv.defensa.contexto_motor(), o)
             if partes == ["nombres"]:
@@ -1899,6 +2012,8 @@ def main():
         f.start()
     srv.intel.start()
     srv.defensa.start()
+    if srv.sigma:
+        srv.sigma.start()
 
     def guardar_periodico():  # la tarea programada se detiene sin aviso: se guarda cada 2 min
         while True:

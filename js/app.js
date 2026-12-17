@@ -542,6 +542,7 @@
       <div class="cs" style="display:flex;gap:5px;flex-wrap:wrap"><span class="chip s${d.sev}">${V.SEV[d.sev]}</span>${d.tactica ? `<span class="chip tac">${esc(V.TACTICAS[d.tactica].n)}</span>` : ""}${d.tecnica ? `<span class="chip tec">${d.tecnica}</span>` : ""}${d.compromiso ? `<span class="chip s4">Compromiso</span>` : ""}</div>
       <p>${esc(d.resumen)}</p>
       <div class="muted" style="font-size:12px">${d.eventos.length} evento(s) · ${[...new Set(d.eventos.map((e) => e.fuente))].join(", ")} · agente: ${esc((V.DETECTORES.find((x) => x.id === d.detector) || {}).nombre || d.detector)}</div>
+      ${d.sigma ? htmlSigma(d.sigma) : ""}
       <div style="display:flex;flex-wrap:wrap;gap:5px">${d.entidades.map((e, j) => `<span class="chip ent-link" data-k="${esc(d._claves[j].k)}" title="${e.rol} · clic para ver su ficha">${V.iconoEntidad(e, est.cfg)} ${esc(e.t === "hash" ? e.v.slice(0, 16) + "…" : e.v)}${V.vt.insignia(e.t, e.v)}</span>`).join("")}</div>`;
   }
 
@@ -1644,6 +1645,7 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
     V.vivo.onEventos = alLlegarEventos;
     V.vivo.onEstado = () => { pintarVivo(); if (est.tab === "vivo") renderVivo(); };
     V.vivo.onNombres = () => { if (est.modo === "vivo") programarVivo(); };
+    V.vivo.onSigma = () => { if (est.modo === "vivo") programarVivo(); };
     V.vivo.onDefensa = () => { pintarBadgeDefensa(); if (est.tab === "defensa" && !document.activeElement.closest("#t-defensa")) renderDefensa(); };
     V.vivo.onInventario = () => {
       if (priv.activo) construirMascara();
@@ -1711,6 +1713,33 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
     bd.className = "modo-banda " + cls;
     bd.innerHTML = html;
   }
+  /** De qué regla Sigma viene una detección: nivel, autor, enlace y falsos positivos conocidos. */
+  function htmlSigma(sg) {
+    return `<div class="sigma-ficha"><div><span class="chip sigma">Sigma</span> <b>Regla de la comunidad</b> · nivel ${esc(V.sigma.NIVEL_ES[sg.nivel] || sg.nivel)}${sg.estado ? ` · ${esc(sg.estado === "stable" ? "estable" : sg.estado === "test" ? "en prueba" : sg.estado)}` : ""}${sg.fecha ? ` · ${esc(sg.fecha)}` : ""}
+      · <a href="${esc(sg.url)}" target="_blank" rel="noopener">ver la regla ↗</a></div>
+      ${sg.autor ? `<div class="muted">Autor: ${esc(sg.autor)}</div>` : ""}
+      ${(sg.fp || []).length ? `<div class="muted">Falsos positivos conocidos: ${esc(sg.fp.join(" · "))}</div>` : ""}</div>`;
+  }
+  /** Panel En vivo: reglas Sigma cargadas, qué cubren y cuáles se dispararon. */
+  function panelSigma() {
+    const m = V.sigma && V.sigma.meta;
+    if (!m) return "";
+    const por = {};
+    for (const r of V.sigma.reglas) por[r.o] = (por[r.o] || 0) + 1;
+    const ORIG = { "win:security": "Seguridad de Windows", "win:system": "Sistema de Windows", "win:ps_script": "PowerShell", "win:windefend": "Defender",
+      "win:process_creation": "Procesos", "win:powershell": "PowerShell (clásico)", linux: "Linux" };
+    const disparadas = {};
+    for (const d of est.detecciones) if (d.sigma) { const k = d.sigma.id; (disparadas[k] = disparadas[k] || { d, n: 0 }).n += d.eventos.length; }
+    const top = Object.values(disparadas).sort((a, b) => b.d.sev - a.d.sev || b.n - a.n).slice(0, 6);
+    const procesos = est.eventos.some((e) => e.win && Number(e.win.Id) === 4688);
+    return `<div class="panel" style="margin-top:16px"><h3>Reglas de detección Sigma <span class="muted" style="font-weight:400;font-size:12.5px">· comunidad SigmaHQ · versión ${esc(m.version || "—")}</span><span style="flex:1"></span><a class="btn peq" href="https://github.com/SigmaHQ/sigma" target="_blank" rel="noopener">SigmaHQ ↗</a></h3>
+      <div class="sigma-cab"><div class="sigma-num"><b>${m.activas.toLocaleString("es-CL")}</b><span>reglas activas</span></div>
+        <div class="sigma-orig">${Object.entries(por).sort((a, b) => b[1] - a[1]).map(([k, n]) => `<span class="chip">${esc(ORIG[k] || k)} · ${n.toLocaleString("es-CL")}</span>`).join("")}</div></div>
+      ${top.length ? `<div class="sigma-top">${top.map(({ d, n }) => `<div class="tl-item"><div class="h">${fmtHora(d.ts)}</div><div class="dot" style="background:var(--s${d.sev})"></div><div><div class="ti">${esc(d.sigma.titulo)}</div><div class="rs">${n} evento(s) · nivel ${esc(V.sigma.NIVEL_ES[d.sigma.nivel] || d.sigma.nivel)} · <a href="${esc(d.sigma.url)}" target="_blank" rel="noopener">regla ↗</a></div></div></div>`).join("")}</div>`
+        : `<div class="vacio" style="padding:18px">Ninguna regla Sigma se disparó en la ventana actual.</div>`}
+      ${!procesos && por["win:process_creation"] ? `<div class="sigma-nota">Las ${por["win:process_creation"].toLocaleString("es-CL")} reglas de <b>procesos</b> están cargadas, pero los DC casi no registran procesos. Se encienden con la auditoría de creación de procesos con línea de comandos (o Sysmon) en los servidores.</div>` : ""}</div>`;
+  }
+
   function renderVivo() {
     const s = $("#t-vivo"), vv = V.vivo;
     if (est.modo !== "vivo" || !vv.estado) {
@@ -1769,6 +1798,7 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
           ${pend.length ? pend.map((a) => `<div class="inc-mini" data-anci="${esc(a.cod)}">${chipCVSS(a.cvss) || '<span class="chip">s/CVSS</span>'}<div><b>${esc(a.cod)} · ${esc(a.titulo)}</b><div class="muted" style="font-size:12px">${(a.kev || []).length ? '<b style="color:#ff9fa8">explotada activamente</b> · ' : ""}${fechaCorta(a.ts)} · nos afecta: ${esc(a.afecta.map((x) => `${x.tec} (${x.n})`).join(", "))} · ${esc(estAnci(a.cod))}</div></div></div>`).join("")
             : `<div class="vacio" style="padding:24px">Ninguna alerta pendiente que nos afecte. Última lectura del CSIRT ${hace(c.leido * 1000)}.</div>`}</div>`;
       })()}
+      ${panelSigma()}
       <div class="dos" style="margin-top:16px">
         <div class="panel"><h3>Últimas detecciones</h3>${dets.length ? `<div class="tl">${dets.map((d) => `<div class="tl-item"><div class="h">${fmtHora(d.ts)}</div><div class="dot" style="background:var(--s${d.sev})"></div><div><div class="ti">${esc(d.titulo)}</div><div class="rs">${esc(d.resumen).slice(0, 180)}</div></div></div>`).join("")}</div>` : `<div class="vacio" style="padding:30px">Sin detecciones todavía.</div>`}</div>
         <div class="panel"><h3>Eventos recientes</h3><div class="ticker">${ultimos.map((x) => `<div class="tk"><span class="mono dim">${fmtHora(x.ts)}</span><span class="chip">${esc(x.fuente)}</span><span class="${x.accion === "falla" || x.accion === "bloqueo" ? "err" : ""}">${esc(x.tipo)}${x.accion && x.accion !== "info" ? " · " + esc(x.accion) : ""}</span><span>${esc(x.usuario || "")}</span><span class="mono dim">${esc(x.srcip || x.srcHost || "")}${x.dstip ? " → " + esc(x.dstip) : ""}</span><span class="dim tk-d">${esc(x.detalle).slice(0, 90)}</span></div>`).join("")}</div></div>

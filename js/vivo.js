@@ -92,6 +92,11 @@
     vivo.onEstado();
     try { vivo.inventario = await pedir("/api/inventario", 15000); vivo.onInventario(); } catch (e) { /* sin inventario aún */ }
     try { vivo.contexto = await pedir("/api/motor/contexto", 10000); } catch (e) { /* servicio antiguo */ }
+    try { // reglas Sigma de la comunidad: solo se descargan cuando cambian
+      const sg = await pedir("/api/sigma?firma=" + encodeURIComponent(V.sigma ? V.sigma.firma : ""), 30000);
+      vivo.sigma = sg;
+      if (sg && !sg.igual && sg.reglas && V.sigma) { V.sigma.cargar(sg); if (vivo.onSigma) vivo.onSigma(); }
+    } catch (e) { /* servicio antiguo */ }
     try { vivo.defensa = await pedir("/api/defensa", 10000); vivo.intel = await pedir("/api/intel", 10000); vivo.onDefensa(); } catch (e) { /* servicio antiguo */ }
     try { // IP -> nombre del equipo (DHCP del FortiGate, DNS del AD, Linux, Bitdefender)
       const j = await pedir("/api/nombres", 10000);
