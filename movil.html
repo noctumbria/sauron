@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="theme-color" content="#7d1420">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -110,10 +110,10 @@ async function post(ruta, cuerpo) {
 }
 
 function pintarCabecera() {
-  const mal = D.fuentes.filter((f) => f.estado !== "ok"), motorOk = D.motor && D.motor.estado === "ok";
+  const mal = D.fuentes.filter((f) => f.estado === "error"), me = (D.motor || {}).estado, motorOk = me === "ok", arranca = ["iniciando", "reiniciando", "sin iniciar"].includes(me);
   const e = $("#estado");
-  e.className = "estado " + (mal.length || !motorOk ? "mal" : "ok");
-  e.textContent = mal.length ? `${mal.length} fuente(s) con problemas` : motorOk ? `● en vivo · ${D.fuentes.length} fuentes` : "motor detenido";
+  e.className = "estado " + (mal.length || (!motorOk && !arranca) ? "mal" : "ok");
+  e.textContent = mal.length ? `${mal.length} fuente(s) con problemas` : motorOk ? `● en vivo · ${D.fuentes.length} fuentes` : arranca ? "iniciando…" : "motor detenido";
   const n = (id, v) => { const x = $(id); x.hidden = !v; x.textContent = v; };
   n("#nInc", (D.kpi.inc24[4] || 0) + (D.kpi.inc24[3] || 0)); n("#nDef", D.kpi.propuestas); n("#nAnci", D.kpi.anci_expuestas);
 }

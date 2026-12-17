@@ -2079,7 +2079,7 @@ def crear_manejador(srv, origenes, hosts=("127.0.0.1", "localhost")):
                  "/icono.svg": ("img/icono.svg", "image/svg+xml"),
                  "/movil": ("movil.html", "text/html; charset=utf-8"), "/movil/": ("movil.html", "text/html; charset=utf-8"),
                  "/manifest-movil.webmanifest": ("manifest-movil.webmanifest", "application/manifest+json"),
-                 "/apple-touch-icon.png": ("img/icono-192.png", "image/png")}
+                 "/apple-touch-icon.png": ("img/icono-192.png", "image/png"), "/favicon.ico": ("img/sauron.ico", "image/x-icon")}
 
     class M(BaseHTTPRequestHandler):
         server_version = f"sauron/{VERSION}"
