@@ -49,7 +49,7 @@ import sauron_exposicion
 import sauron_salud
 import sauron_auth  # noqa: E402  (inteligencia de IP, avisos, agentes de defensa y aprendizaje)
 
-VERSION = "1.8.2"
+VERSION = "1.8.3"
 CASA = os.path.join(os.path.expanduser("~"), ".sauron")
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ORIGENES_BASE = ["https://noctumbria.github.io", "null", "http://127.0.0.1", "http://localhost"]
@@ -1022,7 +1022,11 @@ class Linux(Fuente):
     def leer_paquetes_restringido(self, s):
         """Lo mismo que leer_paquetes, con comandos sueltos que admite la cuenta de solo lectura."""
         cab = self._uno(s, "cat /etc/os-release")
-        kr, kv_ = self._uno(s, "uname -r").strip(), self._uno(s, "uname -v").strip()
+        # la cuenta solo admite «uname -a»: «Linux HOST <release> <versión…> x86_64 GNU/Linux»
+        ua = self._uno(s, "uname -a").split()
+        kr = ua[2] if len(ua) > 2 else ""
+        fin = len(ua) - (2 if ua[-1:] == ["GNU/Linux"] else 0)
+        kv_ = " ".join(ua[3:fin]) if len(ua) > 3 else ""
         pk, src = {}, {}
         for l in self._uno(s, "dpkg-query -W", 180).splitlines():
             c = l.split("\t")
