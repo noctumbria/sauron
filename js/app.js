@@ -178,7 +178,7 @@
     const juntar = (a, b) => [a || "", ...(b || [])].join("\n");
     const ctxS = (est.modo === "vivo" && V.vivo.contexto) || {};
     const r = V.detectar(est.eventos, Object.assign({}, cfgUsuario, {
-      iocInfo: ctxS.ioc_info || {},
+      iocInfo: ctxS.ioc_info || {}, nubes: ctxS.nubes || [],
       noEnlazar: juntar(cfgUsuario.noEnlazar, pistas.noEnlazar), dnsInternos: juntar(cfgUsuario.dnsInternos, pistas.dnsInternos),
       destinosConfiables: juntar(cfgUsuario.destinosConfiables, pistas.destinosConfiables),
       cuentasTrampa: juntar(cfgUsuario.cuentasTrampa, pistas.cuentasTrampa), equiposAdmin: juntar(cfgUsuario.equiposAdmin, pistas.equiposAdmin),
@@ -1148,7 +1148,7 @@
   async function cargarHistorial(forzar) {
     if (!conServicio() || hist.cargando || (!forzar && Date.now() - hist.t < 15000)) return;
     hist.cargando = true;
-    try { const r = await fetch(V.vivo.url + "/api/historial", { cache: "no-store" }); if (r.ok) { hist.datos = await r.json(); hist.t = Date.now(); } }
+    try { hist.datos = await V.vivo.pedir("/api/historial", 20000); hist.t = Date.now(); }
     catch (e) { /* sin servicio */ }
     hist.cargando = false;
     if (est.tab === "historial") renderHistorial();

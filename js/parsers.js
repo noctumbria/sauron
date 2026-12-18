@@ -57,6 +57,7 @@
           e.tipo = "trafico";
           e.accion = /deny|block|drop|reset/.test(act) ? "bloqueo" : "permitido";
           e.bytesOut = Number(k.sentbyte) || 0;
+          e.extra.rcvd = k.rcvdbyte !== undefined ? Number(k.rcvdbyte) || 0 : null; // 0 = el destino nunca respondió
           e.extra.sesion = k.sessionid || "";
           e.extra.delta = k.sentdelta !== undefined ? Number(k.sentdelta) || 0 : null; // bytes desde el registro anterior de la misma sesión
           e.extra.app = k.app || ""; e.extra.appcat = k.appcat || "";

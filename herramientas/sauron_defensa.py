@@ -713,8 +713,16 @@ class Defensa(threading.Thread):
         if intel:
             for ip, h in intel.hits.items():
                 info[ip] = ", ".join(x["lista"] for x in h["listas"]) + (f" · {info[ip]}" if ip in info else "")
+        # Dueño de los rangos de IP ya resueltos por RDAP (IPv4): el motor nombra el destino (Google, Amazon…) en vez de solo la IP
+        nubes = []
+        if intel:
+            for ini, fin, d in list(intel.rangos)[-6000:]:
+                org = ((d or {}).get("org") or (d or {}).get("red") or "").strip()
+                if org and isinstance(ini, int) and fin < 2 ** 32:
+                    nubes.append([ini, fin, org[:48]])
+            nubes.sort()
         return {"consola": self.srv.cfg.get("consola", {}), "supresiones": [s["firma"] for s in self.aprendizaje.get("supresiones", [])],
-                "ioc": sorted(info), "ioc_info": info,
+                "ioc": sorted(info), "ioc_info": info, "nubes": nubes,
                 "ventana_horas": float((self.srv.cfg.get("motor") or {}).get("ventana_horas", 6))}
 
     # ---------------------------------------------------------------- resguardos

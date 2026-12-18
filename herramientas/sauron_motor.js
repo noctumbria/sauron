@@ -52,7 +52,7 @@ async function analizar() {
   for (const [ip, d] of Object.entries(nombres.ips || {})) { const h = V.normHost(d.n); if (h) ipHost[ip] = h; }
   Object.assign(ipHost, enr.ipHost);
   const p = ctx.consola || {};
-  const r = V.detectar(eventos, { noEnlazar: p.noEnlazar || "", dnsInternos: p.dnsInternos || "", destinosConfiables: p.destinosConfiables || "", equiposAdmin: p.equiposAdmin || "", cuentasTrampa: (p.cuentasTrampa || []).join("\n"), ioc: (ctx.ioc || []).join("\n"), iocInfo: ctx.ioc_info || {} });
+  const r = V.detectar(eventos, { noEnlazar: p.noEnlazar || "", dnsInternos: p.dnsInternos || "", destinosConfiables: p.destinosConfiables || "", equiposAdmin: p.equiposAdmin || "", cuentasTrampa: (p.cuentasTrampa || []).join("\n"), ioc: (ctx.ioc || []).join("\n"), iocInfo: ctx.ioc_info || {}, nubes: ctx.nubes || [] });
   const sup = new Set(ctx.supresiones || []);
   const dets = r.detecciones.filter((d) => !sup.has(firma(d)));
   const incs = V.correlacionar(dets, { cfg: r.cfg, ipHost });
@@ -63,6 +63,10 @@ async function analizar() {
       sigma: d.sigma ? { id: d.sigma.id, url: d.sigma.url, nivel: d.sigma.nivel } : undefined,
       entidades: (d.entidades || []).filter(Boolean).filter((e) => e.v).map((e) => ({ t: e.t, v: e.v, rol: e.rol })) })),
   }));
+  // Destinos de beaconing sin dueño conocido: pedir su ficha encola la consulta RDAP y el próximo ciclo ya los nombra
+  const sinDueno = [...new Set(dets.filter((d) => d.detector === "exfiltracion" && /beaconing/.test(d.titulo) && !/\(.+\) cada/.test(d.titulo))
+    .flatMap((d) => (d.entidades || []).filter((e) => e && e.t === "ip" && e.rol === "objetivo").map((e) => e.v)))].slice(0, 100);
+  if (sinDueno.length) pedir("/api/ip?ips=" + sinDueno.join(",")).catch(() => {});
   await pedir("/api/motor", { method: "POST", body: JSON.stringify({ incidentes: resumen, eventos: eventos.length, detecciones: dets.length, suprimidas: r.detecciones.length - dets.length }) });
 }
 

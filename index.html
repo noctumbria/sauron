@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'self' http://127.0.0.1:* http://localhost:*; font-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'self'; manifest-src 'self'; form-action 'none'; base-uri 'none'">
-<script>window.SAURON_EDICION = "beta"; window.SAURON_VERSION = "1.10.5";</script>
+<script>window.SAURON_EDICION = "beta"; window.SAURON_VERSION = "1.11.0";</script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SAURON BETA · Demostración con datos ficticios</title>
 <meta name="description" content="SAURON convierte miles de líneas de registros (firewall, dominio, Microsoft 365, antivirus, Linux) en incidentes con su historia de ataque. Corre en el navegador, sin red.">
@@ -999,6 +999,7 @@ body.rol-lector #t-defensa button.pri, body.rol-lector #t-defensa .btn.pri, body
           e.tipo = "trafico";
           e.accion = /deny|block|drop|reset/.test(act) ? "bloqueo" : "permitido";
           e.bytesOut = Number(k.sentbyte) || 0;
+          e.extra.rcvd = k.rcvdbyte !== undefined ? Number(k.rcvdbyte) || 0 : null; // 0 = el destino nunca respondió
           e.extra.sesion = k.sessionid || "";
           e.extra.delta = k.sentdelta !== undefined ? Number(k.sentdelta) || 0 : null; // bytes desde el registro anterior de la misma sesión
           e.extra.app = k.app || ""; e.extra.appcat = k.appcat || "";
@@ -1431,7 +1432,7 @@ body.rol-lector #t-defensa button.pri, body.rol-lector #t-defensa .btn.pri, body
     fbIntentos: 8, fbVentanaMin: 10, sprayUsuarios: 5, mfaFallas: 3, exitoTrasMin: 30,
     escaneoPuertos: 15, escaneoHosts: 20, lateralEquipos: 3, exfilMB: 200, beaconMin: 8,
     ventanaCorrelacionH: 6,
-    ioc: "", iocInfo: {}, reglas: "", confiables: "", equiposAdmin: "", cuentasTrampa: "", noEnlazar: "", dominiosPropios: "", dnsInternos: "", destinosConfiables: "",
+    ioc: "", iocInfo: {}, nubes: [], reglas: "", confiables: "", equiposAdmin: "", cuentasTrampa: "", noEnlazar: "", dominiosPropios: "", dnsInternos: "", destinosConfiables: "",
     vtActivo: false, vtPuente: "http://127.0.0.1:8765", vtTTLh: 24, vtMax: 60, vtUmbral: 3,
   };
 
@@ -1447,6 +1448,7 @@ body.rol-lector #t-defensa button.pri, body.rol-lector #t-defensa .btn.pri, body
     c._dominios = new Set(lista(c.dominiosPropios).map((x) => x.toLowerCase()));
     c._dnsInternos = new Set(lista(c.dnsInternos));
     c._destConf = lista(c.destinosConfiables).map(parseCidr).filter(Boolean);
+    c._nubes = Array.isArray(c.nubes) ? c.nubes.slice().sort((a, b) => a[0] - b[0]) : [];
     c._trampa = new Set(lista(Array.isArray(c.cuentasTrampa) ? c.cuentasTrampa.join("\n") : c.cuentasTrampa).map((x) => normUsuario(x)).filter(Boolean));
     c.interno = (ip) => !!ip && enRedes(ip, c._redes);
     return c;
@@ -1643,6 +1645,17 @@ body.rol-lector #t-defensa button.pri, body.rol-lector #t-defensa .btn.pri, body
     },
   };
 
+  // Dueño del rango de una IP (RDAP resuelto por el servidor), por búsqueda binaria
+  function duenoDe(c, ip) {
+    const n = V.ipNum(ip), l = c._nubes;
+    if (n === null || !l || !l.length) return "";
+    let a = 0, b = l.length - 1;
+    while (a <= b) { const m = (a + b) >> 1; if (l[m][0] > n) b = m - 1; else if (l[m][1] < n) a = m + 1; else return l[m][2]; }
+    return "";
+  }
+  // Proveedores cuya infraestructura usan apps legítimas a diario (no los VPS baratos que suelen alojar C2)
+  const RE_NUBE_GRANDE = /google|amazon|aws|microsoft|cloudflare|akamai|apple|facebook|meta platforms|fastly|zoom|salesforce|adobe|dropbox|netflix|edgecast|level 3|lumen|zscaler/i;
+
   // =================================================================== D3 reconocimiento
   // Puertos que cualquier teléfono o PC usa hacia internet (web, QUIC, push de Google, WhatsApp/XMPP, IPsec, NTP, DNS, ping)
   const PUERTOS_COMUNES = new Set(["80", "443", "53", "123", "500", "4500", "5222", "5223", "5228", "3478", "19302", "8080", "8443", "7", "0", "undefined"]);
@@ -1652,6 +1665,11 @@ body.rol-lector #t-defensa button.pri, body.rol-lector #t-defensa .btn.pri, body
     run(E, c) {
       const out = [];
       const tr = E.filter((e) => e.tipo === "trafico" && e.srcip && e.dport);
+      const ruido = [];
+      // IPs de internet a las que el firewall dejó pasar algo: su escaneo es parte de la historia y no ruido
+      // (o que además aparece en el IPS, en un login o en el antivirus).
+      const conPaso = new Set([...tr.filter((e) => e.accion !== "bloqueo" && !c.interno(e.srcip) && !(e.extra.subtipo === "local" && e.extra.rcvd === 0)),
+        ...E.filter((e) => (e.tipo === "ids" || e.tipo === "auth" || e.tipo === "malware" || e.tipo === "alerta") && e.srcip && !c.interno(e.srcip))].map((e) => e.srcip));
       for (const r of rafagas(tr, (e) => e.srcip, 2 * 60e3)) {
         if (r.ev.length < Math.min(c.escaneoPuertos, c.escaneoHosts)) continue;
         const puertos = uniq(r.ev.map((e) => e.dport));
@@ -1676,6 +1694,9 @@ body.rol-lector #t-defensa button.pri, body.rol-lector #t-defensa .btn.pri, body
         }
         const pu = uniq(ev.map((e) => e.dport)), de = uniq(ev.map((e) => e.dstip));
         const bloq = ev.filter((e) => e.accion === "bloqueo").length;
+        // Escaneo desde internet que el firewall bloqueó entero: es el ruido de fondo de cualquier IP pública.
+        // Se junta en una sola detección informativa en vez de un incidente por IP.
+        if (modo === "entrante" && bloq === ev.length && !conPaso.has(r.k)) { ruido.push({ ip: r.k, pais: ev[0].pais, ev, pu: pu.length }); continue; }
         const respondieron = uniq(ev.filter((e) => e.accion === "permitido").map((e) => e.dstip));
         out.push(det({
           detector: this.id, eventos: ev, tactica: modo === "interno" ? "TA0007" : "TA0043", tecnica: modo === "interno" ? "T1046" : "T1595",
@@ -1686,6 +1707,17 @@ body.rol-lector #t-defensa button.pri, body.rol-lector #t-defensa .btn.pri, body
           resumen: `${ev.length} conexiones a ${de.length} equipo(s) ${modo === "interno" ? "internos " : ""}y ${pu.length} puerto(s) en ${fmtDur(ev[ev.length - 1].ts - ev[0].ts)}; ${bloq} bloqueadas.${respondieron.length && modo === "interno" ? ` Respondieron: ${lista(respondieron, 6)}.` : ""}${users.length ? ` La IP pertenece al túnel VPN de ${users.join(", ")}.` : ""}`,
           entidades: [{ t: "ip", v: r.k, rol: "origen" }, ...users.map((u) => ({ t: "usuario", v: u, rol: "rel" })),
             ...(modo === "interno" ? de.slice(0, 25).map((ip) => ({ t: "ip", v: ip, rol: "objetivo" })) : [])],
+        }));
+      }
+      if (ruido.length) {
+        const evs = ruido.flatMap((x) => x.ev).sort((x, y) => x.ts - y.ts);
+        const paises = Object.entries(ruido.reduce((m, x) => ((m[x.pais || "?"] = (m[x.pais || "?"] || 0) + 1), m), {})).sort((x, y) => y[1] - x[1]);
+        const top = ruido.slice().sort((x, y) => y.ev.length - x.ev.length).slice(0, 5);
+        out.push(det({
+          detector: this.id, eventos: evs, tactica: "TA0043", tecnica: "T1595", sev: 1,
+          titulo: `Escaneo de puertos desde internet bloqueado: ${ruido.length} IP(s)`,
+          resumen: `${evs.length.toLocaleString("es-CL")} intentos de ${ruido.length} IP(s) en ${fmtDur(evs[evs.length - 1].ts - evs[0].ts)}, todos bloqueados por el firewall. Países: ${paises.slice(0, 5).map(([p, n]) => `${p} (${n})`).join(", ")}. Los más insistentes: ${top.map((x) => `${x.ip} (${x.pu} puertos)`).join(", ")}. Es el escaneo de fondo que recibe cualquier IP pública; no requiere acción.`,
+          entidades: [],
         }));
       }
       return out;
@@ -1934,10 +1966,16 @@ body.rol-lector #t-defensa button.pri, body.rol-lector #t-defensa .btn.pri, body
           }));
           continue;
         }
+        // Quién es el destino: una app que sincroniza con Google, Amazon o Cloudflare por el 443 hace exactamente esto.
+        const org = duenoDe(c, dst);
+        const grande = org && RE_NUBE_GRANDE.test(org) && (puerto === "443" || puerto === "80");
+        const sevB = grande ? 1 : regulares > 0.9 && l.length >= 20 ? 3 : 2;
         out.push(det({
-          detector: this.id, eventos: l, tactica: "TA0011", tecnica: "T1071.001", sev: regulares > 0.9 && l.length >= 20 ? 3 : 2,
-          titulo: `Comunicación periódica (beaconing) de ${src} a ${dst} cada ~${Math.round(med / 1000)} s`,
-          resumen: `${l.length} conexiones a ${resto} con intervalo regular en el ${Math.round(regulares * 100)} % de los casos, durante ${fmtDur(l[l.length - 1].ts - l[0].ts)}. Patrón típico de un implante que consulta a su servidor de control.`,
+          detector: this.id, eventos: l, tactica: "TA0011", tecnica: "T1071.001", sev: sevB,
+          titulo: `Comunicación periódica (beaconing) de ${src} a ${dst}${org ? ` (${org})` : ""} cada ~${Math.round(med / 1000)} s`,
+          resumen: `${l.length} conexiones a ${resto}${org ? ` (${org})` : ""} con intervalo regular en el ${Math.round(regulares * 100)} % de los casos, durante ${fmtDur(l[l.length - 1].ts - l[0].ts)}. ` +
+            (grande ? `El destino es infraestructura de ${org}: lo más probable es una aplicación sincronizando (correo, nube, actualizaciones, videollamadas). Solo es sospechoso si ese equipo no debería usar ese servicio.`
+              : "Patrón típico de un implante que consulta a su servidor de control: confirmar qué programa del equipo lo genera."),
           entidades: [{ t: "ip", v: src, rol: "origen" }, { t: "ip", v: dst, rol: "objetivo" }],
         }));
       }
@@ -1952,8 +1990,11 @@ body.rol-lector #t-defensa button.pri, body.rol-lector #t-defensa .btn.pri, body
         out.push(det({
           detector: this.id, eventos: r.ev, tactica: grave ? "TA0011" : "TA0005", tecnica: grave ? "T1071.004" : "", sev: grave ? 3 : 1,
           titulo: grave ? `Consulta a dominio malicioso: ${e0.dominio}` : `Intento de evadir el filtro web: ${e0.dominio}`,
-          resumen: `${reenviada ? `Consulta reenviada por el DNS interno ${e0.srcip}: el equipo que la originó aparece en el registro de ese DNS` : `${e0.srcip} consultó`} ${e0.dominio} ${r.ev.length} ${r.ev.length === 1 ? "vez" : "veces"} (categoría de FortiGuard: ${e0.detalle}). ` +
-            (grave ? (e0.accion === "bloqueo" ? "El firewall lo bloqueó, pero el equipo que preguntó probablemente está infectado." : "No fue bloqueado.") : "Es un servicio de privacidad o túnel que salta el filtrado (por ejemplo, iCloud Private Relay); más política que amenaza."),
+          resumen: `${reenviada ? `Se consultó ${e0.dominio} ${r.ev.length} ${r.ev.length === 1 ? "vez" : "veces"} a través del DNS interno ${e0.srcip}; el equipo que la originó queda en el registro de ese DNS` : `${e0.srcip} consultó ${e0.dominio} ${r.ev.length} ${r.ev.length === 1 ? "vez" : "veces"}`} (categoría de FortiGuard: ${e0.detalle}). ` +
+            (grave ? (/phishing/i.test(e0.detalle) && !/malware|botnet|c&c|command|spyware|ransom/i.test(e0.detalle)
+              ? (e0.accion === "bloqueo" ? "El firewall lo bloqueó. Alguien abrió un enlace o una página marcada como phishing (a veces es un sitio legítimo mal clasificado): confirmar quién fue y que no haya ingresado su clave." : "No fue bloqueado: confirmar quién lo abrió y si ingresó su clave.")
+              : (e0.accion === "bloqueo" ? "El firewall lo bloqueó, pero un equipo que consulta dominios de malware o de control probablemente está infectado: escanearlo." : "No fue bloqueado: aislar y escanear el equipo."))
+              : "Es un servicio de privacidad o túnel que salta el filtrado (por ejemplo, iCloud Private Relay); más política que amenaza."),
           entidades: [reenviada ? null : { t: "ip", v: e0.srcip, rol: "origen" }, { t: "dominio", v: baseDe(r.ev[0].dominio) === "iCloud Private Relay" ? "icloud.com" : baseDe(r.ev[0].dominio), rol: "objetivo" }],
         }));
       }
@@ -1986,7 +2027,11 @@ body.rol-lector #t-defensa button.pri, body.rol-lector #t-defensa .btn.pri, body
       // (Modat, Censys…) forman un «incidente» gigante e ilegible. Si alguna pasó, queda fuera y se ve aparte.
       const porIP = new Map();
       for (const h of hits) if (h.campo === "srcip") { if (!porIP.has(h.ioc)) porIP.set(h.ioc, []); porIP.get(h.ioc).push(h); }
-      const ruidoIPs = new Set([...porIP].filter(([, l]) => l.every((h) => h.e.accion === "bloqueo")).map(([ip]) => ip));
+      // «Contenido» = no logró nada: bloqueado, login fallido, negociación de VPN fallida, o un paquete al propio
+      // firewall (por ejemplo al 500 de IKE, que debe estar abierto para la VPN) que no recibió ni un byte de respuesta.
+      const contenido = (e) => e.accion === "bloqueo" || e.accion === "falla" || (e.extra.subtipo === "local" && e.extra.rcvd === 0) ||
+        (e.tipo === "vpn" && (e.extra.accionFG === "negotiate" || /error|fail/i.test(e.detalle))); // negociación IKE que nunca levantó un túnel
+      const ruidoIPs = new Set([...porIP].filter(([, l]) => l.every((h) => contenido(h.e))).map(([ip]) => ip));
       const ruido = hits.filter((h) => h.campo === "srcip" && ruidoIPs.has(h.ioc));
       for (const r of rafagas(ruido.map((h) => Object.assign(Object.create(h.e), { __h: h })), () => "ruido", 3600e3)) {
         const ips = uniq(r.ev.map((x) => x.__h.ioc));
@@ -1996,8 +2041,8 @@ body.rol-lector #t-defensa button.pri, body.rol-lector #t-defensa .btn.pri, body
         const destinos = uniq(r.ev.map((x) => x.dstip).filter(Boolean));
         out.push(det({
           detector: this.id, eventos: r.ev.map((x) => x.__h.e).slice(0, 400), tactica: "TA0043", tecnica: "T1595", sev: 1,
-          titulo: `Ruido de internet bloqueado: ${ips.length} IP(s) de mala reputación intentaron entrar`,
-          resumen: `${r.ev.length.toLocaleString("es-CL")} intentos contra ${destinos.length} IP(s) públicas nuestras; el firewall los bloqueó todos. Quiénes: ${topQ}. Es el escaneo constante de internet (empresas de escaneo y bots); no requiere acción salvo que alguna IP haya pasado, que se informa aparte.`,
+          titulo: `Ruido de internet contenido: ${ips.length} IP(s) de mala reputación intentaron entrar`,
+          resumen: `${r.ev.length.toLocaleString("es-CL")} intentos contra ${destinos.length} IP(s) públicas nuestras; el firewall los bloqueó o no obtuvieron respuesta (por ejemplo, sondeos al puerto de la VPN). Quiénes: ${topQ}. Es el escaneo constante de internet (empresas de escaneo y bots); no requiere acción salvo que alguna IP haya pasado, que se informa aparte.`,
           entidades: [],
         }));
       }
@@ -2018,8 +2063,8 @@ body.rol-lector #t-defensa button.pri, body.rol-lector #t-defensa .btn.pri, body
           const info = (c.iocInfo || {})[h0.ioc] || "";
           // Lo que el firewall ya bloqueó (el ruido de fondo de internet) queda como información; lo que pasó, o un equipo
           // interno hablando con algo malicioso, es grave.
-          const bloqueado = eventos.every((e) => e.accion === "bloqueo");
           const saliente = h0.campo !== "srcip";
+          const bloqueado = saliente ? eventos.every((e) => e.accion === "bloqueo") : eventos.every(contenido);
           out.push(det({
             detector: this.id, eventos, tactica: t === "hash" ? "TA0002" : saliente ? "TA0011" : "TA0001", tecnica: t === "hash" ? "" : saliente ? "T1071" : "T1190",
             sev: bloqueado ? 1 : saliente ? 4 : 3,
@@ -2067,11 +2112,25 @@ body.rol-lector #t-defensa button.pri, body.rol-lector #t-defensa .btn.pri, body
         }));
       }
       const otras = E.filter((e) => e.tipo === "alerta" || (e.fuente === "FortiGate" && e.tipo === "otro" && e.nivel >= 3));
+      const campoRaw = (e, k) => ((e.raw || "").match(new RegExp(`\\b${k}="?([^"\\s]*)`)) || [])[1] || "";
       for (const r of rafagas(otras, (e) => e.fuente + "|" + e.detalle, 3600e3)) {
         const e0 = r.ev[0];
+        let sev = Math.max(1, Math.min(4, V.rango(r.ev, (e) => e.nivel).max)), resumen = `${r.ev.length} alerta(s) de la fuente.`;
+        if (/REST API request failed/i.test(e0.detalle)) {
+          // Una herramienta que pide rutas que no existen (404) o desde una estación de TI es ruido de administración;
+          // 401/403 desde otro equipo puede ser alguien probando claves de la API.
+          const estados = uniq(r.ev.map((e) => campoRaw(e, "status")).filter(Boolean));
+          const usuarios = uniq(r.ev.map((e) => campoRaw(e, "user")).filter(Boolean));
+          const desde = uniq(r.ev.map((e) => (campoRaw(e, "ui").match(/\(([\d.]+)\)/) || [])[1]).filter(Boolean));
+          const deTI = desde.length && desde.every((ip) => c._admin && c._admin.has(ip));
+          const soloNoExiste = estados.length && estados.every((x) => x === "404" || x === "405");
+          sev = soloNoExiste || deTI ? 1 : 3;
+          resumen = `${r.ev.length} petición(es) fallidas a la API del firewall${usuarios.length ? ` con ${usuarios.join(", ")}` : ""}${desde.length ? ` desde ${desde.join(", ")}` : ""}${estados.length ? ` (código ${estados.join(", ")})` : ""}. ` +
+            (soloNoExiste ? "Una herramienta pidió rutas que no existen: es un error de configuración, no un ataque." : deTI ? "Viene de una estación de administración de TI." : "Si nadie de TI lo reconoce, alguien podría estar probando claves de la API.");
+        }
         out.push(det({
-          detector: this.id, eventos: r.ev, tactica: "TA0002", tecnica: "", sev: Math.max(1, Math.min(4, V.rango(r.ev, (e) => e.nivel).max)),
-          titulo: `${e0.fuente}: ${e0.detalle.slice(0, 80)}`, resumen: `${r.ev.length} alerta(s) de la fuente.`,
+          detector: this.id, eventos: r.ev, tactica: "TA0002", tecnica: "", sev,
+          titulo: `${e0.fuente}: ${e0.detalle.slice(0, 80)}`, resumen,
           entidades: [{ t: "ip", v: e0.srcip, rol: "origen" }, { t: "host", v: e0.host, rol: "rel" }],
         }));
       }
@@ -3404,13 +3463,21 @@ body.rol-lector #t-defensa button.pri, body.rol-lector #t-defensa .btn.pri, body
     const local = /^https?:$/.test(location.protocol) && !/github\.io$/.test(location.hostname) && (location.port || location.protocol === "https:");
     return local ? location.origin : (cfg && cfg.servicio) || "http://127.0.0.1:8765";
   }
+  // Última respuesta por ruta con su ETag: si el servidor contesta 304 (nada cambió), no se vuelve a descargar.
+  const memo = new Map();
   async function pedir(ruta, ms) {
     const ctl = new AbortController();
     const tm = setTimeout(() => ctl.abort(), ms);
+    const cachea = !ruta.startsWith("/api/vivo");
+    const prev = cachea ? memo.get(ruta) : null;
     try {
-      const r = await fetch(vivo.url + ruta, { signal: ctl.signal, cache: "no-store" });
+      const r = await fetch(vivo.url + ruta, { signal: ctl.signal, cache: "no-store", headers: prev ? { "If-None-Match": prev.etag } : {} });
+      if (r.status === 304 && prev) { vivo.sinCambios = (vivo.sinCambios || 0) + 1; return prev.datos; }
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      return await r.json();
+      const j = await r.json();
+      const et = cachea && r.headers.get("ETag");
+      if (et) memo.set(ruta, { etag: et, datos: j }); else memo.delete(ruta);
+      return j;
     } finally { clearTimeout(tm); }
   }
 
@@ -3510,7 +3577,7 @@ body.rol-lector #t-defensa button.pri, body.rol-lector #t-defensa .btn.pri, body
   function reiniciar() { vivo.seq = 0; iniciar(); }
 
   async function refrescarDefensa() { try { vivo.defensa = await pedir("/api/defensa", 10000); vivo.onDefensa(); } catch (e) { /* sin servicio */ } }
-  Object.assign(vivo, { conectar, iniciar, detener, reiniciar, procesar, buscar, refrescarDefensa });
+  Object.assign(vivo, { conectar, iniciar, detener, reiniciar, procesar, buscar, refrescarDefensa, pedir });
 })(typeof window !== "undefined" ? window : globalThis);
 
 </script>
@@ -3700,7 +3767,7 @@ window.SAURON_DEMO = {"archivos": [{"nombre": "fortigate-fg-demo.log", "contenid
     const juntar = (a, b) => [a || "", ...(b || [])].join("\n");
     const ctxS = (est.modo === "vivo" && V.vivo.contexto) || {};
     const r = V.detectar(est.eventos, Object.assign({}, cfgUsuario, {
-      iocInfo: ctxS.ioc_info || {},
+      iocInfo: ctxS.ioc_info || {}, nubes: ctxS.nubes || [],
       noEnlazar: juntar(cfgUsuario.noEnlazar, pistas.noEnlazar), dnsInternos: juntar(cfgUsuario.dnsInternos, pistas.dnsInternos),
       destinosConfiables: juntar(cfgUsuario.destinosConfiables, pistas.destinosConfiables),
       cuentasTrampa: juntar(cfgUsuario.cuentasTrampa, pistas.cuentasTrampa), equiposAdmin: juntar(cfgUsuario.equiposAdmin, pistas.equiposAdmin),
@@ -4670,7 +4737,7 @@ window.SAURON_DEMO = {"archivos": [{"nombre": "fortigate-fg-demo.log", "contenid
   async function cargarHistorial(forzar) {
     if (!conServicio() || hist.cargando || (!forzar && Date.now() - hist.t < 15000)) return;
     hist.cargando = true;
-    try { const r = await fetch(V.vivo.url + "/api/historial", { cache: "no-store" }); if (r.ok) { hist.datos = await r.json(); hist.t = Date.now(); } }
+    try { hist.datos = await V.vivo.pedir("/api/historial", 20000); hist.t = Date.now(); }
     catch (e) { /* sin servicio */ }
     hist.cargando = false;
     if (est.tab === "historial") renderHistorial();

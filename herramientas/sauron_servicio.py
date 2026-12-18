@@ -49,7 +49,7 @@ import sauron_exposicion
 import sauron_salud
 import sauron_auth  # noqa: E402  (inteligencia de IP, avisos, agentes de defensa y aprendizaje)
 
-VERSION = "1.10.5"
+VERSION = "1.11.0"
 CASA = os.path.join(os.path.expanduser("~"), ".sauron")
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ORIGENES_BASE = ["https://noctumbria.github.io", "null", "http://127.0.0.1", "http://localhost"]
@@ -2347,18 +2347,42 @@ def crear_manejador(srv, origenes, hosts=("127.0.0.1", "localhost")):
                 self.send_header("Access-Control-Allow-Origin", o)
                 self.send_header("Vary", "Origin")
             self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-            self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Sauron-Token")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Sauron-Token, If-None-Match")
             self.send_header("Access-Control-Allow-Private-Network", "true")
 
         def _enviar(self, codigo, datos, tipo, o):
+            # ETag: la consola lo devuelve en If-None-Match y, si nada cambió, recibe un 304 sin cuerpo
+            etag = None
+            if codigo == 200 and len(datos) > 2048 and tipo.startswith(("application/json", "text/")):
+                etag = '"' + hashlib.sha1(datos).hexdigest()[:20] + '"'
+                if self.headers.get("If-None-Match") == etag:
+                    self.send_response(304)
+                    self._cors(o)
+                    self.send_header("ETag", etag)
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    return
+            comprimido = False
+            if len(datos) > 1400 and "gzip" in (self.headers.get("Accept-Encoding") or "") and tipo.startswith(("application/json", "text/", "application/javascript")):
+                datos = gzip.compress(datos, 4)
+                comprimido = True
             self.send_response(codigo)
             self._cors(o)
             self.send_header("Content-Type", tipo)
             self.send_header("Content-Length", str(len(datos)))
+            if comprimido:
+                self.send_header("Content-Encoding", "gzip")
+                self.send_header("Vary", "Accept-Encoding")
+            if etag:
+                self.send_header("ETag", etag)
+                self.send_header("Access-Control-Expose-Headers", "ETag")
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.end_headers()
-            self.wfile.write(datos)
+            try:
+                self.wfile.write(datos)
+            except (BrokenPipeError, ConnectionResetError):
+                pass  # el navegador cerró antes de terminar (cambio de pestaña, recarga): no es un error
 
         def _json(self, codigo, obj, o):
             self._enviar(codigo, json.dumps(obj, ensure_ascii=False, default=str).encode("utf-8"), "application/json; charset=utf-8", o)

@@ -18,13 +18,21 @@
     const local = /^https?:$/.test(location.protocol) && !/github\.io$/.test(location.hostname) && (location.port || location.protocol === "https:");
     return local ? location.origin : (cfg && cfg.servicio) || "http://127.0.0.1:8765";
   }
+  // Última respuesta por ruta con su ETag: si el servidor contesta 304 (nada cambió), no se vuelve a descargar.
+  const memo = new Map();
   async function pedir(ruta, ms) {
     const ctl = new AbortController();
     const tm = setTimeout(() => ctl.abort(), ms);
+    const cachea = !ruta.startsWith("/api/vivo");
+    const prev = cachea ? memo.get(ruta) : null;
     try {
-      const r = await fetch(vivo.url + ruta, { signal: ctl.signal, cache: "no-store" });
+      const r = await fetch(vivo.url + ruta, { signal: ctl.signal, cache: "no-store", headers: prev ? { "If-None-Match": prev.etag } : {} });
+      if (r.status === 304 && prev) { vivo.sinCambios = (vivo.sinCambios || 0) + 1; return prev.datos; }
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      return await r.json();
+      const j = await r.json();
+      const et = cachea && r.headers.get("ETag");
+      if (et) memo.set(ruta, { etag: et, datos: j }); else memo.delete(ruta);
+      return j;
     } finally { clearTimeout(tm); }
   }
 
@@ -124,5 +132,5 @@
   function reiniciar() { vivo.seq = 0; iniciar(); }
 
   async function refrescarDefensa() { try { vivo.defensa = await pedir("/api/defensa", 10000); vivo.onDefensa(); } catch (e) { /* sin servicio */ } }
-  Object.assign(vivo, { conectar, iniciar, detener, reiniciar, procesar, buscar, refrescarDefensa });
+  Object.assign(vivo, { conectar, iniciar, detener, reiniciar, procesar, buscar, refrescarDefensa, pedir });
 })(typeof window !== "undefined" ? window : globalThis);
