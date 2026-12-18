@@ -49,7 +49,7 @@ import sauron_exposicion
 import sauron_salud
 import sauron_auth  # noqa: E402  (inteligencia de IP, avisos, agentes de defensa y aprendizaje)
 
-VERSION = "1.11.0"
+VERSION = "1.11.1"
 CASA = os.path.join(os.path.expanduser("~"), ".sauron")
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ORIGENES_BASE = ["https://noctumbria.github.io", "null", "http://127.0.0.1", "http://localhost"]
@@ -1334,10 +1334,24 @@ def cobertura_bitdefender(srv, dias=45, ultimo_reporte=None):
     orden = {"desconocido": 0, "sin_agente": 1, "verificar": 2, "protegido": 3}
     out.sort(key=lambda x: (orden[x["estado"]], 0 if x["tipo"] == "servidor" else 1, -x["ultimo"]))
     sin = [x for x in out if x["estado"] in ("desconocido", "sin_agente")]
+    # Cómo se le instala a cada uno: SAURON no instala nada (sus cuentas son de solo lectura); esto ordena el trabajo de TI
+    for x in sin:
+        so = (x.get("so") or "").lower()
+        if "mac" in so:
+            x["ruta"] = "macos"
+        elif x["tipo"] == "servidor":
+            x["ruta"] = "servidor"
+        elif "AD" in x["fuentes"]:
+            x["ruta"] = "dominio"
+        elif "Entra ID" in x["fuentes"]:
+            x["ruta"] = "entra"
+        else:
+            x["ruta"] = "red"
+    rutas = collections.Counter(x["ruta"] for x in sin)
     return {"equipos": out, "dias": dias, "personales": personales, "leido": t,
             "resumen": {"activos": len(out), "protegidos": sum(1 for x in out if x["estado"] == "protegido"), "sin_bitdefender": len(sin),
                         "servidores_sin": sum(1 for x in sin if x["tipo"] == "servidor"), "en_red_ahora": sum(1 for x in sin if "Red (DHCP)" in x["fuentes"]),
-                        "verificar": sum(1 for x in out if x["estado"] == "verificar"),
+                        "verificar": sum(1 for x in out if x["estado"] == "verificar"), "rutas": dict(rutas),
                         "porcentaje": round(100 * sum(1 for x in out if x["estado"] == "protegido") / len(out)) if out else None}}
 
 # ---------------------------------------------------------------------- Entra ID (Graph)

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'self' http://127.0.0.1:* http://localhost:*; font-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'self'; manifest-src 'self'; form-action 'none'; base-uri 'none'">
-<script>window.SAURON_EDICION = "beta"; window.SAURON_VERSION = "1.11.0";</script>
+<script>window.SAURON_EDICION = "beta"; window.SAURON_VERSION = "1.11.1";</script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SAURON BETA · Demostración con datos ficticios</title>
 <meta name="description" content="SAURON convierte miles de líneas de registros (firewall, dominio, Microsoft 365, antivirus, Linux) en incidentes con su historia de ataque. Corre en el navegador, sin red.">
@@ -614,6 +614,8 @@ body.rol-lector #t-defensa button.pri, body.rol-lector #t-defensa .btn.pri, body
 .cob-kpis span { color: var(--muted); font-size: 12px; }
 .cob-kpis .mal b { color: var(--s4); }
 @media (max-width: 900px) { .cob-kpis { grid-template-columns: repeat(2, 1fr); } }
+
+.cob-plan{margin:10px 0 4px;padding:10px 12px;border:1px solid var(--line2);border-radius:10px;background:var(--bg2);display:flex;flex-direction:column;gap:6px;font-size:13px}
 
 </style>
 </head>
@@ -5625,6 +5627,14 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
     servidores: (x) => (x.estado === "desconocido" || x.estado === "sin_agente") && x.tipo === "servidor", red: (x) => (x.estado === "desconocido" || x.estado === "sin_agente") && x.fuentes.includes("Red (DHCP)"),
     protegido: (x) => x.estado === "protegido", todos: () => true,
   };
+  // Cómo se le instala Bitdefender a cada equipo sin protección (lo calcula el servidor; SAURON no instala)
+  const COB_RUTA = {
+    dominio: ["En el dominio", "GPO de instalación (MSI de GravityZone) o tarea «Instalar» desde GravityZone"],
+    servidor: ["Servidor", "Manual, en una ventana coordinada con TI"],
+    entra: ["Solo Entra ID", "Fuera del dominio: Intune o instalación manual con el kit"],
+    macos: ["macOS", "Kit de macOS de GravityZone"],
+    red: ["Solo visto en la red", "Identificar al dueño e instalar a mano"],
+  };
   function panelCobertura(bd) {
     const c = bd.cobertura;
     if (!c) return "";
@@ -5640,12 +5650,14 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
         <div class="${r.servidores_sin ? "mal" : ""}"><b>${r.servidores_sin ?? 0}</b><span>servidores sin Bitdefender</span></div>
         <div class="${r.en_red_ahora ? "mal" : ""}"><b>${r.en_red_ahora ?? 0}</b><span>sin protección conectados ahora</span></div>
       </div>
+      ${r.rutas && Object.keys(r.rutas).length ? `<div class="cob-plan"><b>Plan de instalación</b>${Object.entries(COB_RUTA).filter(([k]) => r.rutas[k]).map(([k, [t, d]]) =>
+        `<div><span class="chip ${k === "servidor" ? "s3" : ""}">${r.rutas[k]}</span> <b>${t}</b> <span class="muted">· ${d}</span></div>`).join("")}</div>` : ""}
       <div class="hist-filtros" style="align-items:center">${botones.map(([k, l]) => `<button class="btn peq ${cobUI.filtro === k ? "pri" : ""}" data-cob="${k}">${l} · ${n(k)}</button>`).join("")}
         <input id="cobQ" placeholder="Buscar equipo, IP o MAC…" value="${esc(cobUI.q)}" style="flex:1;min-width:180px;background:var(--bg2);border:1px solid var(--line2);border-radius:8px;padding:6px 10px">
         <button class="btn peq" id="cobCsv">⬇ CSV</button></div>
       <div class="hist-tabla"><table class="t"><thead><tr><th>Equipo</th><th>Estado</th><th>Dónde aparece</th><th>Última actividad</th><th>IP · MAC</th><th>Sistema</th></tr></thead><tbody>
         ${filas.slice(0, 500).map((x) => `<tr><td><span class="fg-link mono" ${fgAttr("host", x.nombre.toLowerCase())}><b>${esc(x.nombre)}</b></span>${x.tipo === "servidor" ? ' <span class="chip s3">servidor</span>' : ""}</td>
-          <td><span class="chip ${COB_ETQ[x.estado][1]}">${COB_ETQ[x.estado][0]}</span><div class="muted" style="font-size:11.5px;margin-top:3px">${esc(x.nota || "")}</div></td>
+          <td><span class="chip ${COB_ETQ[x.estado][1]}">${COB_ETQ[x.estado][0]}</span><div class="muted" style="font-size:11.5px;margin-top:3px">${esc(x.nota || "")}</div>${x.ruta && COB_RUTA[x.ruta] ? `<div style="font-size:11.5px;margin-top:3px">Instalar: ${esc(COB_RUTA[x.ruta][1])}</div>` : ""}</td>
           <td>${x.fuentes.map((f) => `<span class="chip" style="margin:0 4px 4px 0">${esc(f)}</span>`).join("")}</td>
           <td class="mono" style="white-space:nowrap">${x.ultimo ? fmtFecha(x.ultimo * 1000).slice(0, 10) : "—"}${x.fuentes.includes("Red (DHCP)") ? '<br><span class="punto-vivo"></span><span class="muted">en la red ahora</span>' : ""}</td>
           <td class="mono" style="font-size:12px">${esc(x.ip || "—")}${x.mac ? `<br><span class="muted">${esc(x.mac)}</span>` : ""}</td><td style="font-size:12px">${esc(x.so || "—")}</td></tr>`).join("") || `<tr><td colspan="6" class="muted">Nada en este filtro.${cobUI.filtro === "faltan" ? " Todos los computadores activos tienen Bitdefender." : ""}</td></tr>`}
@@ -5662,8 +5674,8 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
     if (b) b.onclick = () => {
       const c = bd.cobertura;
       const csv = (f) => f.map((r) => r.map((x) => `"${String(x == null ? "" : x).replace(/"/g, '""')}"`).join(";")).join("\r\n");
-      const filas = c.equipos.map((x) => [x.nombre, x.tipo, COB_ETQ[x.estado][0], x.nota, x.fuentes.join(", "), x.ultimo ? fmtFecha(x.ultimo * 1000) : "", x.ip, x.mac, x.so]);
-      descargar(`SAURON-cobertura-bitdefender-${new Date().toISOString().slice(0, 10)}.csv`, "\ufeff" + csv([["Equipo", "Tipo", "Estado", "Detalle", "Dónde aparece", "Última actividad", "IP", "MAC", "Sistema"], ...filas]), "text/csv;charset=utf-8");
+      const filas = c.equipos.map((x) => [x.nombre, x.tipo, COB_ETQ[x.estado][0], x.nota, x.ruta && COB_RUTA[x.ruta] ? COB_RUTA[x.ruta][1] : "", x.fuentes.join(", "), x.ultimo ? fmtFecha(x.ultimo * 1000) : "", x.ip, x.mac, x.so]);
+      descargar(`SAURON-cobertura-bitdefender-${new Date().toISOString().slice(0, 10)}.csv`, "\ufeff" + csv([["Equipo", "Tipo", "Estado", "Detalle", "Cómo instalar", "Dónde aparece", "Última actividad", "IP", "MAC", "Sistema"], ...filas]), "text/csv;charset=utf-8");
     };
   }
   function renderPostura() {
