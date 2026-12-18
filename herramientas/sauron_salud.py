@@ -195,7 +195,7 @@ class Salud(threading.Thread):
         if expuestas:
             lineas.append(f"Alertas de la ANCI con equipos todavía expuestos: {len(expuestas)} (versión instalada frente a la que corrige).")
         cob = ((inv.get("bitdefender") or {}).get("cobertura") or {})
-        falta = [x for x in cob.get("equipos") or [] if x.get("estado") != "protegido"]
+        falta = [x for x in cob.get("equipos") or [] if x.get("estado") in ("desconocido", "sin_agente")]
         nuevos_sin = [x["nombre"] for x in falta if x["nombre"] not in set(base.get("sin_bd") or [])] if base.get("sin_bd") is not None else []
         if falta:
             srvs = [x["nombre"] for x in falta if x.get("tipo") == "servidor"]

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'self' http://127.0.0.1:* http://localhost:*; font-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'self'; manifest-src 'self'; form-action 'none'; base-uri 'none'">
-<script>window.SAURON_EDICION = "beta"; window.SAURON_VERSION = "1.10.1";</script>
+<script>window.SAURON_EDICION = "beta"; window.SAURON_VERSION = "1.10.2";</script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SAURON BETA · Demostración con datos ficticios</title>
 <meta name="description" content="SAURON convierte miles de líneas de registros (firewall, dominio, Microsoft 365, antivirus, Linux) en incidentes con su historia de ataque. Corre en el navegador, sin red.">
@@ -5551,10 +5551,11 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
   }
   // ================================================================== cobertura de Bitdefender (Postura)
   const cobUI = { filtro: "faltan", q: "" };
-  const COB_ETQ = { desconocido: ["Nunca visto por GravityZone", "s4"], sin_agente: ["Sin agente", "s3"], protegido: ["Protegido", "s1"] };
+  const COB_ETQ = { desconocido: ["Sin Bitdefender", "s4"], sin_agente: ["Agente ausente o sin reportar", "s3"], verificar: ["Por verificar", "s2"], protegido: ["Protegido", "s1"] };
   const COB_F = {
-    faltan: (x) => x.estado !== "protegido", desconocido: (x) => x.estado === "desconocido", sin_agente: (x) => x.estado === "sin_agente",
-    servidores: (x) => x.estado !== "protegido" && x.tipo === "servidor", red: (x) => x.estado !== "protegido" && x.fuentes.includes("Red (DHCP)"),
+    faltan: (x) => x.estado === "desconocido" || x.estado === "sin_agente", desconocido: (x) => x.estado === "desconocido", sin_agente: (x) => x.estado === "sin_agente",
+    verificar: (x) => x.estado === "verificar",
+    servidores: (x) => (x.estado === "desconocido" || x.estado === "sin_agente") && x.tipo === "servidor", red: (x) => (x.estado === "desconocido" || x.estado === "sin_agente") && x.fuentes.includes("Red (DHCP)"),
     protegido: (x) => x.estado === "protegido", todos: () => true,
   };
   function panelCobertura(bd) {
@@ -5564,7 +5565,7 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
     const q = cobUI.q.trim().toLowerCase();
     const filas = c.equipos.filter(COB_F[cobUI.filtro] || COB_F.faltan).filter((x) => !q || [x.nombre, x.ip, x.so, x.mac].join(" ").toLowerCase().includes(q));
     const n = (k) => c.equipos.filter(COB_F[k]).length;
-    const botones = [["faltan", "Sin protección"], ["desconocido", "Nunca vistos por GravityZone"], ["sin_agente", "Sin agente"], ["servidores", "Servidores"], ["red", "Conectados ahora"], ["protegido", "Protegidos"], ["todos", "Todos"]];
+    const botones = [["faltan", "Sin protección"], ["desconocido", "Sin Bitdefender"], ["sin_agente", "Agente ausente o sin reportar"], ["servidores", "Servidores"], ["red", "Conectados ahora"], ["verificar", "Por verificar"], ["protegido", "Protegidos"], ["todos", "Todos"]];
     return `<div class="panel" id="panelCob" style="margin-top:16px"><h3>Cobertura de Bitdefender <span class="muted" style="font-weight:400;font-size:12.5px">· computadores activos en los últimos ${c.dias} días según AD, Entra ID y la red, cruzados con GravityZone</span></h3>
       <div class="cob-kpis">
         <div><b>${r.porcentaje ?? "—"}%</b><span>cobertura</span></div><div><b>${r.protegidos ?? 0}</b><span>protegidos de ${r.activos ?? 0}</span></div>
@@ -5582,7 +5583,7 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
           <td class="mono" style="white-space:nowrap">${x.ultimo ? fmtFecha(x.ultimo * 1000).slice(0, 10) : "—"}${x.fuentes.includes("Red (DHCP)") ? '<br><span class="punto-vivo"></span><span class="muted">en la red ahora</span>' : ""}</td>
           <td class="mono" style="font-size:12px">${esc(x.ip || "—")}${x.mac ? `<br><span class="muted">${esc(x.mac)}</span>` : ""}</td><td style="font-size:12px">${esc(x.so || "—")}</td></tr>`).join("") || `<tr><td colspan="6" class="muted">Nada en este filtro.${cobUI.filtro === "faltan" ? " Todos los computadores activos tienen Bitdefender." : ""}</td></tr>`}
       </tbody></table></div>
-      <div class="muted" style="padding:10px 16px 14px;font-size:12px">«Nunca visto por GravityZone» es lo más riesgoso: la consola de Bitdefender ni siquiera lo lista. Los equipos personales registrados en Entra ID (${c.personales || 0}) no se cuentan. Un equipo que ya no existe sale de esta lista al deshabilitarlo en el AD.</div>
+      <div class="muted" style="padding:10px 16px 14px;font-size:12px">«Sin Bitdefender» es lo más riesgoso: muchos de esos equipos ni siquiera aparecen en la consola de GravityZone. Para los dudosos, SAURON pregunta a GravityZone cuándo reportó el agente por última vez (más de 7 días sin reportar = sin protección efectiva). Los equipos personales registrados en Entra ID (${c.personales || 0}) no se cuentan. Un equipo que ya no existe sale de esta lista al deshabilitarlo en el AD.</div>
     </div>`;
   }
   function enlazarCobertura(bd) {
