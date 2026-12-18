@@ -31,6 +31,15 @@
       return k;
     }
     for (const d of detecciones) d._claves = d.entidades.map((x) => ({ k: canon(x), rol: x.rol }));
+    // Una IP externa que es DESTINO de muchos equipos internos es un servicio compartido (Microsoft 365, DNS, nube):
+    // no sirve para enlazar incidentes. Si es ORIGEN (un atacante que toca varios equipos), sí enlaza.
+    const destinoDe = {};
+    for (const d of detecciones) for (const { k, rol } of d._claves) {
+      const e = etiquetas[k];
+      if (e.t !== "ip" || c.interno(e.v) || rol !== "objetivo") continue;
+      for (const o of d._claves) if (o.k !== k && (etiquetas[o.k].t === "host" || (etiquetas[o.k].t === "ip" && c.interno(etiquetas[o.k].v)))) (destinoDe[k] = destinoDe[k] || new Set()).add(o.k);
+    }
+    const compartido = new Set(Object.keys(destinoDe).filter((k) => destinoDe[k].size >= 4));
 
     // ----- unión por entidades compartidas dentro de la ventana de tiempo
     const padre = detecciones.map((_, i) => i);
@@ -41,7 +50,7 @@
     detecciones.forEach((d, i) => {
       for (const { k } of d._claves) {
         const valor = k.slice(k.indexOf(":") + 1);
-        if (c._noEnlazar.has(valor) || [...(etiquetas[k].alias)].some((a) => c._noEnlazar.has(a))) continue;
+        if (compartido.has(k) || c._noEnlazar.has(valor) || [...(etiquetas[k].alias)].some((a) => c._noEnlazar.has(a))) continue;
         const u = ultimo[k];
         if (u && d.ts - u.fin <= ventana) unir(i, u.i);
         if (!u || d.tsFin >= u.fin) ultimo[k] = { i, fin: Math.max(d.tsFin, u ? u.fin : 0) };

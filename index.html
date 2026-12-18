@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'self' http://127.0.0.1:* http://localhost:*; font-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'self'; manifest-src 'self'; form-action 'none'; base-uri 'none'">
-<script>window.SAURON_EDICION = "beta"; window.SAURON_VERSION = "1.8.5";</script>
+<script>window.SAURON_EDICION = "beta"; window.SAURON_VERSION = "1.9.0";</script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SAURON BETA · Demostración con datos ficticios</title>
 <meta name="description" content="SAURON convierte miles de líneas de registros (firewall, dominio, Microsoft 365, antivirus, Linux) en incidentes con su historia de ataque. Corre en el navegador, sin red.">
@@ -572,6 +572,41 @@ nav.tabs button.on { border-bottom-color: var(--accent); }
 .usuario-chip a { color: #ffb3ba; text-decoration: none; }
 body.rol-lector #t-defensa button.pri, body.rol-lector #t-defensa .btn.pri, body.rol-lector .triage, body.rol-lector [data-op] { display: none !important; }
 
+/* ---------- historial y repetición (1.9.0) */
+.hist-barra { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 12px 16px; margin-bottom: 16px; }
+.hist-barra #hQ { background: var(--bg2); border: 1px solid var(--line2); border-radius: 8px; padding: 7px 11px; }
+.hist-kpis { grid-template-columns: repeat(6, 1fr); }
+.hist-svg { width: 100%; height: 220px; display: block; }
+.hist-svg .ax { fill: var(--muted); font-size: 11px; }
+.hist-ley { display: flex; gap: 14px; flex-wrap: wrap; padding: 0 16px 14px; color: var(--muted); font-size: 12px; align-items: center; }
+.hist-ley span { display: inline-flex; gap: 6px; align-items: center; }
+.hist-ley i { width: 11px; height: 11px; border-radius: 3px; display: inline-block; }
+.hist-ley i.pt { border-radius: 50%; background: #fff; border: 2px solid #e8324a; }
+.hist-mat-wrap { overflow-x: auto; padding: 0 16px 10px; }
+.hist-mat { border-collapse: separate; border-spacing: 3px; font-size: 11.5px; width: 100%; }
+.hist-mat th { color: var(--muted); font-weight: 500; text-align: center; white-space: nowrap; }
+.hist-mat td { text-align: center; border-radius: 4px; height: 26px; min-width: 30px; border: 1px solid var(--line); color: #fff; font-weight: 600; }
+.hist-mat td.tac { text-align: left; border: 0; color: var(--text); font-weight: 400; white-space: nowrap; padding-right: 8px; }
+.hist-top { display: grid; grid-template-columns: minmax(0, 1.4fr) 1fr 34px; gap: 10px; align-items: center; padding: 5px 0; font-size: 12.5px; cursor: pointer; }
+.hist-top .x { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hist-top .b { background: var(--panel2); border-radius: 99px; height: 8px; overflow: hidden; }
+.hist-top .b i { display: block; height: 100%; background: linear-gradient(90deg, #8f1d2c, #ff3b4e); border-radius: 99px; }
+.hist-top b { text-align: right; font-variant-numeric: tabular-nums; }
+.hist-filtros { display: flex; gap: 6px; flex-wrap: wrap; padding: 0 16px 12px; }
+.hist-tabla { max-height: 520px; overflow: auto; }
+.hist-activo { cursor: pointer; }
+.hist-activo:hover td { background: var(--panel2); }
+.punto-vivo { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--s4); margin-right: 6px; box-shadow: 0 0 0 0 rgba(255,59,78,.6); animation: pulso-vivo 1.6s infinite; }
+.vivo-pulso { font-size: 12px; }
+@keyframes pulso-vivo { 0% { box-shadow: 0 0 0 0 rgba(255,59,78,.55); } 70% { box-shadow: 0 0 0 7px rgba(255,59,78,0); } 100% { box-shadow: 0 0 0 0 rgba(255,59,78,0); } }
+.repro-ayuda { display: flex; gap: 6px 14px; align-items: center; flex-wrap: wrap; padding: 10px 18px 0; font-size: 12.5px; color: var(--muted); }
+.repro-ayuda > b { color: var(--text); }
+.repro-ayuda > span:first-of-type { flex: 1; min-width: 300px; }
+.repro-ayuda .hist-ley { padding: 0; }
+.btn.vivo-on { border-color: var(--s4); color: #ffd3d8; box-shadow: inset 0 0 0 1px rgba(255,59,78,.35); }
+@media (max-width: 1100px) { .hist-kpis { grid-template-columns: repeat(3, 1fr); } }
+@media (max-width: 700px) { .hist-kpis { grid-template-columns: repeat(2, 1fr); } }
+
 </style>
 </head>
 <body class="ed-beta">
@@ -604,6 +639,7 @@ body.rol-lector #t-defensa button.pri, body.rol-lector #t-defensa .btn.pri, body
   <button data-tab="postura" class="solo-oficial">Postura <span class="n" id="nPos">–</span></button>
   <button data-tab="anci" class="solo-oficial" title="Alertas de vulnerabilidades del CSIRT Nacional (ANCI), cruzadas con lo que tenemos">Alertas ANCI <span class="n" id="nAnci">–</span></button>
   <button data-tab="defensa" class="solo-oficial" title="Agentes de ciberdefensa, avisos, inteligencia de amenazas y aprendizaje">Defensa <span class="n" id="nDef">–</span></button>
+  <button data-tab="historial" class="solo-oficial" title="Todo lo que SAURON ha visto y defendido: gráficos, matriz ATT&amp;CK y registros de 90 días">Historial</button>
   <button data-tab="cobertura" title="Qué técnicas de ataque (MITRE ATT&CK) ve SAURON hoy y qué falta para ver el resto">Cobertura ATT&amp;CK</button>
   <button data-tab="vt">VirusTotal <span class="n" id="nVT">0</span></button>
   <button data-tab="eventos">Eventos <span class="n" id="nEv">0</span></button>
@@ -623,6 +659,7 @@ body.rol-lector #t-defensa button.pri, body.rol-lector #t-defensa .btn.pri, body
   <section id="t-postura" class="oculto"></section>
   <section id="t-anci" class="oculto"></section>
   <section id="t-defensa" class="oculto"></section>
+  <section id="t-historial" class="oculto"></section>
   <section id="t-cobertura" class="oculto"></section>
   <section id="t-vt" class="oculto"></section>
   <section id="t-eventos" class="oculto"></section>
@@ -1777,6 +1814,8 @@ body.rol-lector #t-defensa button.pri, body.rol-lector #t-defensa .btn.pri, body
   const RE_CAT_GRAVE = /malicious|malware|phishing|botnet|c&c|command and control|spyware|ransom/i;
   const RE_APP_IA = /openai|chatgpt|anthropic|claude|gemini|bard|copilot|deepseek|perplexity|mistral|poe\b/i;
   const RE_APP_GENERICA = /^(quic|ssl|https?|tls|unknown|unscanned|tcp|udp)/i;
+  // servicios SaaS que sondean solos cada pocos minutos (correo, chat, sincronización, actualizaciones)
+  const RE_APP_SAAS = /microsoft|office|outlook|teams|onedrive|sharepoint|skype|windows|azure|google|gmail|youtube|apple|icloud|whatsapp|facebook|meta\.|instagram|zoom|webex|slack|dropbox|spotify|openai|chatgpt|anthropic|claude|gemini|copilot|bitdefender|fortinet|forticlient|anydesk|teamviewer/i;
   const exfiltracion = {
     id: "exfiltracion", nombre: "Exfiltración y C2", icono: "salida",
     descripcion: "Salidas masivas de datos, comunicaciones periódicas (beaconing) y dominios maliciosos.",
@@ -1826,7 +1865,14 @@ body.rol-lector #t-defensa button.pri, body.rol-lector #t-defensa .btn.pri, body
           entidades: [{ t: "ip", v: r.k, rol: "objetivo" }, ...(corporativo ? [] : srcs.slice(0, 4).map((s0) => ({ t: "ip", v: s0, rol: "origen" })))],
         }));
       }
-      // beaconing
+      // beaconing: un implante habla desde 1-2 equipos; un destino que sondean muchos equipos es un servicio (Microsoft 365, ChatGPT…)
+      const pref = (ip, n) => ip.split(".").slice(0, n).join(".");
+      const prevalencia = new Map();
+      for (const e of salientes) for (const k of ["24:" + pref(e.dstip, 3), "16:" + pref(e.dstip, 2)]) {
+        if (!prevalencia.has(k)) prevalencia.set(k, new Set());
+        prevalencia.get(k).add(e.srcip);
+      }
+      const comun = (dst) => (prevalencia.get("24:" + pref(dst, 3)) || new Set()).size >= 4 || (prevalencia.get("16:" + pref(dst, 2)) || new Set()).size >= 8;
       const grupos = new Map();
       for (const e of salientes) {
         const k = e.srcip + ">" + e.dstip + ":" + e.dport;
@@ -1844,6 +1890,7 @@ body.rol-lector #t-defensa button.pri, body.rol-lector #t-defensa .btn.pri, body
         if (regulares < 0.7) continue;
         const [src, resto] = k.split(">");
         const dst = resto.split(":")[0];
+        if (comun(dst) || l.some((e) => RE_APP_SAAS.test(e.extra.app || "") || RE_APP_SAAS.test(e.extra.servicio || ""))) continue;
         out.push(det({
           detector: this.id, eventos: l, tactica: "TA0011", tecnica: "T1071.001", sev: regulares > 0.9 && l.length >= 20 ? 3 : 2,
           titulo: `Comunicación periódica (beaconing) de ${src} a ${dst} cada ~${Math.round(med / 1000)} s`,
@@ -2634,6 +2681,15 @@ body.rol-lector #t-defensa button.pri, body.rol-lector #t-defensa .btn.pri, body
       return k;
     }
     for (const d of detecciones) d._claves = d.entidades.map((x) => ({ k: canon(x), rol: x.rol }));
+    // Una IP externa que es DESTINO de muchos equipos internos es un servicio compartido (Microsoft 365, DNS, nube):
+    // no sirve para enlazar incidentes. Si es ORIGEN (un atacante que toca varios equipos), sí enlaza.
+    const destinoDe = {};
+    for (const d of detecciones) for (const { k, rol } of d._claves) {
+      const e = etiquetas[k];
+      if (e.t !== "ip" || c.interno(e.v) || rol !== "objetivo") continue;
+      for (const o of d._claves) if (o.k !== k && (etiquetas[o.k].t === "host" || (etiquetas[o.k].t === "ip" && c.interno(etiquetas[o.k].v)))) (destinoDe[k] = destinoDe[k] || new Set()).add(o.k);
+    }
+    const compartido = new Set(Object.keys(destinoDe).filter((k) => destinoDe[k].size >= 4));
 
     // ----- unión por entidades compartidas dentro de la ventana de tiempo
     const padre = detecciones.map((_, i) => i);
@@ -2644,7 +2700,7 @@ body.rol-lector #t-defensa button.pri, body.rol-lector #t-defensa .btn.pri, body
     detecciones.forEach((d, i) => {
       for (const { k } of d._claves) {
         const valor = k.slice(k.indexOf(":") + 1);
-        if (c._noEnlazar.has(valor) || [...(etiquetas[k].alias)].some((a) => c._noEnlazar.has(a))) continue;
+        if (compartido.has(k) || c._noEnlazar.has(valor) || [...(etiquetas[k].alias)].some((a) => c._noEnlazar.has(a))) continue;
         const u = ultimo[k];
         if (u && d.ts - u.fin <= ventana) unir(i, u.i);
         if (!u || d.tsFin >= u.fin) ultimo[k] = { i, fin: Math.max(d.tsFin, u ? u.fin : 0) };
@@ -3618,6 +3674,7 @@ window.SAURON_DEMO = {"archivos": [{"nombre": "fortigate-fg-demo.log", "contenid
     if (t === "postura") renderPostura();
     if (t === "anci") renderAnci();
     if (t === "defensa") renderDefensa();
+    if (t === "historial") renderHistorial();
     if (t === "cobertura") V.cobertura.render($("#t-cobertura"), est, esc);
     if (t === "eventos") renderEventos();
     $("#novedades").classList.add("oculto");
@@ -3632,7 +3689,16 @@ window.SAURON_DEMO = {"archivos": [{"nombre": "fortigate-fg-demo.log", "contenid
     nInc.textContent = est.incidentes.length;
     nInc.classList.toggle("alerta", altos > 0);
     renderEvidencias();
-    const leyendo = (est.tab === "incidentes" && $("#detalle .det-cab")) || (est.tab === "eventos" && ($("#fTexto") || {}).value) || est.tab === "vt";
+    let leyendo = (est.tab === "incidentes" && $("#detalle .det-cab")) || (est.tab === "eventos" && ($("#fTexto") || {}).value) || est.tab === "vt";
+    if (enVivo && est.tab === "incidentes" && $("#detalle .det-cab")) {
+      // tiempo real: la lista de la izquierda siempre al día; el incidente abierto se redibuja solo si cambió,
+      // salvo que estés repasando pasos o reproduciendo (ahí aparece el aviso para no moverte la vista)
+      renderLista();
+      const inc = est.incidentes.find((i) => i.id === est.sel);
+      if (firmaInc(inc) === rep.firma) leyendo = false;
+      else if (rep.vivo && !rep.timer && rep.i == null) { renderDetalle(); leyendo = false; }
+      if (!leyendo) { pintarBadgeAnci(); pintarVivo(); pintarEstadoVT(); if (tourI >= 0) reaplicarFoco(); if (est.tab === "vivo") renderVivo(); return; }
+    }
     if (enVivo && leyendo) { $("#novedades").classList.remove("oculto"); }
     else {
       if (est.tab === "eventos" || !enVivo) renderEventos();
@@ -3750,7 +3816,8 @@ window.SAURON_DEMO = {"archivos": [{"nombre": "fortigate-fg-demo.log", "contenid
   }
 
   // ================================================================== incidentes
-  let rep = { i: null, timer: null, vel: 1, graf: null, ficha: null, fichaInc: null };
+  let rep = { i: null, timer: null, vel: 1, graf: null, ficha: null, fichaInc: null, vivo: true, firma: "" };
+  const firmaInc = (i) => i ? `${i.id}|${i.detecciones.length}|${i.tsFin}|${i.score}` : "";
   function detener() {
     if (rep.timer) clearInterval(rep.timer);
     rep.timer = null;
@@ -3764,21 +3831,28 @@ window.SAURON_DEMO = {"archivos": [{"nombre": "fortigate-fg-demo.log", "contenid
     const s = $("#t-incidentes");
     if (!est.incidentes.length) { s.innerHTML = `<div class="vacio">${est.eventos.length ? "Los agentes no encontraron nada que correlacionar en esta evidencia. 🎉" : "Carga evidencia o abre el escenario de demostración."}</div>`; return; }
     s.innerHTML = `<div class="inc-layout"><div class="inc-lista" id="lista"></div><div id="detalle"></div></div>`;
-    $("#lista").innerHTML = est.incidentes.map((i) => `
+    renderLista();
+    renderDetalle();
+  }
+  function renderLista() {
+    const l = $("#lista"); if (!l) return;
+    const top = l.scrollTop;
+    l.innerHTML = est.incidentes.map((i) => `
       <div class="inc-card ${i.id === est.sel ? "on" : ""}" data-id="${esc(i.id)}">
         <div>${V.anillo(i.score, i.banda.sev, 50)}</div>
         <div><div class="t">${esc(i.titulo)}</div>
           <div class="m"><span class="chip s${i.banda.sev}">${i.banda.nombre}</span>${i.p0 ? `<span class="chip p0">P0</span> ${esc(i.p0.v)}` : i.principal ? `<span class="dim">${esc(i.principal.v)}</span>` : ""}</div>
           <div class="m">${fmtFecha(i.ts).slice(0, 16)} · ${i.detecciones.length} det. · ${esc(tri(i.id).estado)}</div></div>
       </div>`).join("");
+    l.scrollTop = top;
     $$("#lista .inc-card").forEach((c) => c.addEventListener("click", () => { est.sel = c.dataset.id; renderIncidentes(); }));
-    renderDetalle();
   }
 
   function renderDetalle() {
     const inc = est.incidentes.find((i) => i.id === est.sel);
     const d = $("#detalle");
-    if (!inc) { d.innerHTML = ""; return; }
+    if (!inc) { d.innerHTML = ""; rep.firma = ""; return; }
+    rep.firma = firmaInc(inc);
     const t = tri(inc.id);
     const h = V.historia(inc);
     const n = inc.detecciones.length;
@@ -3816,15 +3890,21 @@ window.SAURON_DEMO = {"archivos": [{"nombre": "fortigate-fg-demo.log", "contenid
         </div>
         <div class="paso" id="paso"></div>
       </div>
+      <div class="repro-ayuda">
+        <b>▶ Repetición del ataque</b>
+        <span>Cada marca de la barra es <b>una detección</b>, ordenada por hora y pintada según su gravedad. <b>Reproducir</b> la muestra paso a paso en el grafo, como una película; <b>Ver todo</b> muestra el ataque completo. Con <b>Seguir en vivo</b> encendido, lo nuevo aparece solo.</span>
+        <span class="hist-ley"><span><i style="background:var(--s1)"></i>Baja</span><span><i style="background:var(--s2)"></i>Media</span><span><i style="background:var(--s3)"></i>Alta</span><span><i style="background:var(--s4)"></i>Crítica</span></span>
+      </div>
       <div class="controles">
         <button class="btn" id="bIni" title="Al inicio">⏮</button>
         <button class="btn" id="bAnt" title="Paso anterior">◀</button>
         <button class="btn pri" id="bPlay">▶ Reproducir</button>
         <button class="btn" id="bSig" title="Paso siguiente">▶︎|</button>
         <button class="btn" id="bTodo" title="Ver todo">Ver todo</button>
-        <select class="sel" id="selVel"><option value="0.5">0,5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
+        <select class="sel" id="selVel" title="Velocidad de la repetición"><option value="0.5">0,5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
+        <button class="btn ${rep.vivo ? "vivo-on" : ""}" id="bVivo" title="Encendido: el incidente se actualiza solo cuando llegan detecciones nuevas">${rep.vivo ? "● Siguiendo en vivo" : "○ Seguir en vivo"}</button>
         <div class="pista" id="pista"><div class="riel"></div><div class="avance" id="avance" style="width:0"></div>
-          ${inc.detecciones.map((x, i) => `<div class="tick" style="left:${n === 1 ? 50 : (i / (n - 1)) * 100}%;background:${sc[x.sev]}" title="${i + 1}. ${esc(x.titulo)}"></div>`).join("")}</div>
+          ${inc.detecciones.map((x, i) => `<div class="tick" style="left:${n === 1 ? 50 : (i / (n - 1)) * 100}%;background:${sc[x.sev]}" title="Paso ${i + 1} · ${fmtHora(x.ts)} · ${V.SEV[x.sev]}: ${esc(x.titulo)}"></div>`).join("")}</div>
         <span class="muted mono" id="contador">${n} pasos</span>
       </div>
     </div>
@@ -3875,6 +3955,7 @@ window.SAURON_DEMO = {"archivos": [{"nombre": "fortigate-fg-demo.log", "contenid
     $("#bAnt").onclick = () => { detener(); irPaso(inc, Math.max(0, (rep.i == null ? n : rep.i) - 1)); };
     $("#bSig").onclick = () => { detener(); irPaso(inc, Math.min(n - 1, rep.i == null ? 0 : rep.i + 1)); };
     $("#bTodo").onclick = () => { detener(); rep.i = null; rep.graf.hasta(null); pintarPaso(inc); };
+    $("#bVivo").onclick = (e) => { rep.vivo = !rep.vivo; e.currentTarget.classList.toggle("vivo-on", rep.vivo); e.currentTarget.textContent = rep.vivo ? "● Siguiendo en vivo" : "○ Seguir en vivo"; if (rep.vivo && rep.firma !== firmaInc(est.incidentes.find((i) => i.id === est.sel))) renderDetalle(); };
     $("#selVel").onchange = (e) => { rep.vel = Number(e.target.value); if (rep.timer) { detener(); reproducir(inc, true); } };
     $("#pista").onclick = (e) => {
       const r = e.currentTarget.getBoundingClientRect();
@@ -3927,7 +4008,7 @@ window.SAURON_DEMO = {"archivos": [{"nombre": "fortigate-fg-demo.log", "contenid
     p.classList.remove("ficha");
     if (rep.ficha) { rep.ficha = null; if (rep.graf) rep.graf.seleccionar(null); }
     $("#avance").style.width = rep.i == null ? "100%" : `${n === 1 ? 100 : (rep.i / (n - 1)) * 100}%`;
-    $("#contador").textContent = rep.i == null ? `${n} pasos` : `${rep.i + 1} / ${n}`;
+    $("#contador").textContent = rep.i == null ? `${n} pasos` : `paso ${rep.i + 1} de ${n}`;
     if (rep.i == null) {
       $("#reloj").textContent = `${fmtHora(inc.ts)} → ${fmtHora(inc.tsFin)}`;
       p.innerHTML = `<div class="num">Vista completa</div><h4>${inc.detecciones.length} detecciones, ${inc.entidades.length} entidades</h4>
@@ -4517,6 +4598,137 @@ window.SAURON_DEMO = {"archivos": [{"nombre": "fortigate-fg-demo.log", "contenid
     const n = ((V.vivo.defensa || {}).propuestas || []).length;
     b.textContent = V.vivo.defensa ? n : "–"; b.classList.toggle("alerta", n > 0);
   }
+  // ================================================================== historial (90 días, se refresca solo)
+  const hist = { datos: null, dias: 30, q: "", filtroDef: "todas", verInc: 150, cargando: false, t: 0 };
+  async function cargarHistorial(forzar) {
+    if (!conServicio() || hist.cargando || (!forzar && Date.now() - hist.t < 15000)) return;
+    hist.cargando = true;
+    try { const r = await fetch(V.vivo.url + "/api/historial", { cache: "no-store" }); if (r.ok) { hist.datos = await r.json(); hist.t = Date.now(); } }
+    catch (e) { /* sin servicio */ }
+    hist.cargando = false;
+    if (est.tab === "historial") renderHistorial();
+  }
+  const diaDe = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+  const diaCorto = (k) => `${k.slice(8, 10)}-${k.slice(5, 7)}`;
+  function svgActividad(dias, porDia, defPorDia) {
+    const W = 1000, H = 220, M = { l: 34, r: 12, t: 14, b: 26 };
+    const max = Math.max(4, ...dias.map((k) => [1, 2, 3, 4].reduce((s, v) => s + ((porDia[k] || {})[v] || 0), 0)), ...dias.map((k) => defPorDia[k] || 0));
+    const bw = (W - M.l - M.r) / dias.length, y = (v) => H - M.b - (v / max) * (H - M.t - M.b);
+    const col = { 1: "var(--s1)", 2: "var(--s2)", 3: "var(--s3)", 4: "var(--s4)" };
+    let barras = "", ejes = "", linea = [];
+    for (let g = 0; g <= 4; g++) { const v = Math.round((max * g) / 4); ejes += `<line x1="${M.l}" x2="${W - M.r}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)" stroke-width="1"/><text x="${M.l - 6}" y="${y(v) + 4}" text-anchor="end" class="ax">${v}</text>`; }
+    dias.forEach((k, i) => {
+      const x = M.l + i * bw + bw * 0.15, w = bw * 0.7;
+      let acum = 0;
+      for (const s of [1, 2, 3, 4]) {
+        const n = (porDia[k] || {})[s] || 0; if (!n) continue;
+        barras += `<rect x="${x}" y="${y(acum + n)}" width="${w}" height="${y(acum) - y(acum + n)}" fill="${col[s]}" rx="2"><title>${diaCorto(k)} · ${n} incidente(s) ${V.SEV[s].toLowerCase()}</title></rect>`;
+        acum += n;
+      }
+      const nd = defPorDia[k] || 0;
+      linea.push([x + w / 2, y(nd), nd, k]);
+      if (dias.length <= 31 || i % Math.ceil(dias.length / 30) === 0) ejes += `<text x="${x + w / 2}" y="${H - 8}" text-anchor="middle" class="ax">${diaCorto(k)}</text>`;
+    });
+    const path = linea.map((p, i) => (i ? "L" : "M") + p[0].toFixed(1) + " " + p[1].toFixed(1)).join(" ");
+    const puntos = linea.filter((p) => p[2]).map((p) => `<circle cx="${p[0]}" cy="${p[1]}" r="4" fill="#fff" stroke="var(--acento, #e8324a)" stroke-width="2"><title>${diaCorto(p[3])} · ${p[2]} acción(es) de defensa</title></circle>`).join("");
+    return `<svg viewBox="0 0 ${W} ${H}" class="hist-svg" preserveAspectRatio="none">${ejes}${barras}<path d="${path}" fill="none" stroke="#fff" stroke-opacity=".55" stroke-width="1.5" stroke-dasharray="4 3"/>${puntos}</svg>`;
+  }
+  function renderHistorial() {
+    const s = $("#t-historial");
+    if (!conServicio()) { s.innerHTML = `<div class="vacio">El historial vive en el servicio SAURON: se ve en SAURON OFICIAL conectado al servidor.</div>`; return; }
+    if (!hist.datos) { s.innerHTML = `<div class="vacio">Leyendo el historial del servidor…</div>`; cargarHistorial(true); return; }
+    const ahoraMs = Date.now(), desde = ahoraMs - hist.dias * 86400e3, q = hist.q.trim().toLowerCase();
+    const coincide = (txt) => !q || txt.toLowerCase().includes(q);
+    const incs = hist.datos.incidentes.filter((i) => (i.tsFin || i.ts) >= desde && coincide([i.id, i.titulo, ...(i.entidades || []).map((e) => e.v), ...(i.fuentes || [])].join(" ")));
+    const reg = hist.datos.registro.filter((r) => r.ts * 1000 >= desde && coincide([r.objetivo, r.motivo, r.titulo_inc, r.accion, r.resultado, r.por].join(" ")));
+    const ejecutadas = reg.filter((r) => r.estado === "ejecutada" || (r.estado === "revertida" && !/simulaci/.test(r.resultado || "")) || r.estado === "vencida");
+    // días del periodo
+    const dias = []; for (let t = desde; t <= ahoraMs + 1; t += 86400e3) dias.push(diaDe(t));
+    const diasU = [...new Set(dias)];
+    const porDia = {}, defPorDia = {};
+    for (const i of incs) { const k = diaDe(i.ts); (porDia[k] = porDia[k] || {})[i.sev] = ((porDia[k] || {})[i.sev] || 0) + 1; }
+    for (const r of ejecutadas) { const k = diaDe(r.ts * 1000); defPorDia[k] = (defPorDia[k] || 0) + 1; }
+    // matriz táctica × día (últimos 14 días del periodo)
+    const diasM = diasU.slice(-14);
+    const tacs = Object.entries(V.TACTICAS).sort((a, b) => a[1].o - b[1].o);
+    const mat = {}; let maxM = 1;
+    for (const i of incs) { const k = diaDe(i.ts); if (!diasM.includes(k)) continue; for (const t of i.tacticas || []) { const c = (mat[t + k] = (mat[t + k] || 0) + 1); maxM = Math.max(maxM, c); } }
+    const filasM = tacs.filter(([t]) => diasM.some((k) => mat[t + k]));
+    // lo que más aparece
+    const top = {};
+    for (const i of incs) for (const e of i.entidades || []) { const k = e.t + "|" + e.v; top[k] = top[k] || { t: e.t, v: e.v, n: 0, inc: 0 }; top[k].n += e.n; top[k].inc++; }
+    const topL = Object.values(top).sort((a, b) => b.inc - a.inc || b.n - a.n).slice(0, 10);
+    const maxTop = Math.max(1, ...topL.map((x) => x.inc));
+    const det = {}; for (const i of incs) for (const d of i.detectores || []) det[d] = (det[d] || 0) + 1;
+    const nomDet = (id) => ((V.DETECTORES || []).find((d) => d.id === id) || {}).nombre || id;
+    const altos = incs.filter((i) => i.sev >= 3).length;
+    const ips = new Set(ejecutadas.filter((r) => r.accion === "bloquear_ip").map((r) => r.objetivo));
+    const cont = new Set(ejecutadas.filter((r) => r.accion !== "bloquear_ip").map((r) => r.objetivo));
+    const fp = incs.filter((i) => i.estado === "Falso positivo").length;
+    const filtros = { todas: () => true, ejecutadas: (r) => ejecutadas.includes(r), pendientes: (r) => r.estado === "propuesta", descartadas: (r) => r.estado === "descartada", revertidas: (r) => r.estado === "revertida" || r.estado === "vencida", fallidas: (r) => r.estado === "fallida" };
+    const regF = reg.filter(filtros[hist.filtroDef] || filtros.todas);
+    const kpi = (v, l, cls = "") => `<div class="kpi ${cls}"><div class="v">${v}</div><div class="l">${l}</div></div>`;
+    s.innerHTML = `
+      <div class="panel hist-barra">
+        <b>Historial de SAURON</b>
+        <select class="sel" id="hDias">${[[1, "Últimas 24 h"], [7, "Últimos 7 días"], [30, "Últimos 30 días"], [90, "Últimos 90 días"]].map(([v, l]) => `<option value="${v}" ${v === hist.dias ? "selected" : ""}>${l}</option>`).join("")}</select>
+        <input class="inp" id="hQ" placeholder="Buscar equipo, cuenta, IP, incidente…" value="${esc(hist.q)}" style="flex:1;min-width:220px">
+        <button class="btn peq" id="hCsvInc">⬇ Incidentes (CSV)</button><button class="btn peq" id="hCsvDef">⬇ Defensa (CSV)</button>
+        <span class="muted vivo-pulso" title="Se actualiza solo cada 20 segundos">● en vivo · ${hace(hist.t)}</span>
+      </div>
+      <div class="kpis hist-kpis">
+        ${kpi(fmtNum(incs.length), "incidentes en el periodo")}${kpi(fmtNum(altos), "altos y críticos", altos ? "alerta" : "")}${kpi(fmtNum(ejecutadas.length), "defensas ejecutadas")}
+        ${kpi(fmtNum(ips.size), "IPs bloqueadas en el FortiGate")}${kpi(fmtNum(cont.size), "equipos y cuentas contenidos")}${kpi(fmtNum(fp), "falsos positivos aprendidos")}
+      </div>
+      <div class="panel"><h3>Actividad diaria <span class="muted" style="font-weight:400;font-size:12.5px">· barras: incidentes por gravedad · línea punteada: defensas ejecutadas</span></h3>
+        <div style="padding:0 16px 6px">${svgActividad(diasU, porDia, defPorDia)}</div>
+        <div class="hist-ley"><span><i style="background:var(--s1)"></i>Baja</span><span><i style="background:var(--s2)"></i>Media</span><span><i style="background:var(--s3)"></i>Alta</span><span><i style="background:var(--s4)"></i>Crítica</span><span><i class="pt"></i>Defensa ejecutada</span></div>
+      </div>
+      <div class="dos" style="margin-top:16px">
+        <div class="panel"><h3>Matriz ATT&amp;CK · tácticas por día <span class="muted" style="font-weight:400;font-size:12.5px">(últimos ${diasM.length} días)</span></h3>
+          <div class="hist-mat-wrap">${filasM.length ? `<table class="hist-mat"><thead><tr><th></th>${diasM.map((k) => `<th>${diaCorto(k)}</th>`).join("")}</tr></thead><tbody>
+            ${filasM.map(([t, d]) => `<tr><td class="tac">${esc(d.n)}</td>${diasM.map((k) => { const n = mat[t + k] || 0; return `<td title="${esc(d.n)} · ${diaCorto(k)}: ${n} incidente(s)" style="background:${n ? `rgba(232,50,74,${(0.18 + 0.82 * n / maxM).toFixed(2)})` : "transparent"}">${n || ""}</td>`; }).join("")}</tr>`).join("")}
+          </tbody></table>` : `<div class="vacio" style="padding:20px">Sin tácticas en el periodo.</div>`}</div>
+          <div class="muted" style="padding:0 16px 14px;font-size:12px">Cada celda cuenta los incidentes que mostraron esa táctica ese día. Más rojo = más actividad. Leer de arriba hacia abajo es leer el avance típico de un ataque.</div>
+        </div>
+        <div class="panel"><h3>Lo que más aparece</h3><div style="padding:0 16px 14px">
+          ${topL.map((x) => `<div class="hist-top fg-link" ${fgAttr(x.t, x.v)}><span class="x">${{ host: "🖥", usuario: "👤", ip: "🌐" }[x.t] || ""} <span class="mono">${esc(x.v)}</span></span><span class="b"><i style="width:${(x.inc / maxTop) * 100}%"></i></span><b>${x.inc}</b></div>`).join("") || `<div class="muted">Sin datos.</div>`}
+          <h5 class="muted" style="margin:14px 0 6px">Por agente detector</h5>
+          ${Object.entries(det).sort((a, b) => b[1] - a[1]).map(([d, n]) => `<span class="chip" style="margin:0 6px 6px 0">${esc(nomDet(d))} · ${n}</span>`).join("") || `<span class="muted">—</span>`}
+        </div></div>
+      </div>
+      <div class="panel" style="margin-top:16px"><h3>Registro de defensa <span class="muted" style="font-weight:400;font-size:12.5px">· todo lo que SAURON hizo o propuso, con quién lo aprobó</span></h3>
+        <div class="hist-filtros">${[["todas", "Todas"], ["ejecutadas", "Ejecutadas"], ["pendientes", "Pendientes"], ["descartadas", "Descartadas"], ["revertidas", "Revertidas o vencidas"], ["fallidas", "Fallidas"]].map(([k, l]) => `<button class="btn peq ${hist.filtroDef === k ? "pri" : ""}" data-fdef="${k}">${l} · ${reg.filter(filtros[k]).length}</button>`).join("")}</div>
+        <div class="hist-tabla"><table class="t"><thead><tr><th>Fecha</th><th>Estado</th><th>Acción</th><th>Por qué</th><th>Quién</th></tr></thead><tbody>
+          ${regF.slice(0, 400).map((r) => { const [et, sv] = ESTADO_ACC[r.estado] || [r.estado, "s1"]; return `<tr><td class="mono" style="white-space:nowrap">${fmtFecha(r.ts * 1000).slice(0, 16)}</td><td><span class="chip ${sv}">${et}</span>${r.modo === "simulacion" ? ' <span class="chip">simulación</span>' : ""}</td>
+            <td><b>${esc(ACC[r.accion] || r.accion)}</b><br><span class="mono fg-link" ${fgAttr(r.accion === "bloquear_ip" ? "ip" : r.accion === "aislar_equipo" ? "host" : "usuario", r.objetivo)}>${esc(r.objetivo)}</span></td>
+            <td style="font-size:12.5px">${esc(r.motivo || "")}${r.titulo_inc ? `<br><span class="muted">Incidente: ${esc(r.titulo_inc)}</span>` : ""}${r.resultado ? `<br><span class="muted">${esc(r.resultado)}</span>` : ""}</td>
+            <td style="font-size:12.5px">${r.origen === "auto" ? "🤖 automática" : r.por ? `👤 ${esc(r.por)}` : r.estado === "propuesta" ? "espera decisión" : "—"}</td></tr>`; }).join("") || `<tr><td colspan="5" class="muted">Sin acciones en el periodo.</td></tr>`}
+        </tbody></table></div>
+      </div>
+      <div class="panel" style="margin-top:16px"><h3>Historial de incidentes <span class="muted" style="font-weight:400;font-size:12.5px">· ${fmtNum(incs.length)} en el periodo · ● = sigue activo (clic para abrirlo)</span></h3>
+        <div class="hist-tabla"><table class="t"><thead><tr><th>Inicio</th><th>Puntaje</th><th>Incidente</th><th>Equipos y cuentas</th><th>Tácticas</th><th>Estado</th></tr></thead><tbody>
+          ${incs.slice(0, hist.verInc).map((i) => `<tr class="${i.activo ? "hist-activo" : ""}" ${i.activo ? `data-abrir="${esc(i.id)}"` : ""}><td class="mono" style="white-space:nowrap">${i.activo ? '<span class="punto-vivo"></span>' : ""}${fmtFecha(i.ts).slice(0, 16)}</td>
+            <td><span class="chip s${i.sev}">${i.score} · ${V.SEV[i.sev]}</span></td><td><b>${esc(i.titulo)}</b><br><span class="muted mono" style="font-size:11.5px">${esc(i.id)} · ${i.ndet} det. · ${esc((i.fuentes || []).join(", "))}</span></td>
+            <td style="font-size:12.5px">${(i.entidades || []).filter((e) => e.t !== "ip").slice(0, 3).map((e) => esc(e.v)).join(", ") || (i.entidades || []).slice(0, 2).map((e) => esc(e.v)).join(", ")}</td>
+            <td style="font-size:12px">${(i.tacticas || []).map((t) => esc((V.TACTICAS[t] || {}).n || t)).join(" → ")}</td><td>${esc(i.estado)}</td></tr>`).join("") || `<tr><td colspan="6" class="muted">Sin incidentes en el periodo.</td></tr>`}
+        </tbody></table>${incs.length > hist.verInc ? `<div style="padding:10px 16px"><button class="btn peq" id="hMas">Mostrar ${Math.min(150, incs.length - hist.verInc)} más</button></div>` : ""}</div>
+      </div>`;
+    $("#hDias").onchange = (e) => { hist.dias = Number(e.target.value); renderHistorial(); };
+    let tq; $("#hQ").oninput = (e) => { clearTimeout(tq); tq = setTimeout(() => { hist.q = e.target.value; const pos = e.target.selectionStart; renderHistorial(); const n = $("#hQ"); n.focus(); n.setSelectionRange(pos, pos); }, 250); };
+    $$("[data-fdef]").forEach((b) => (b.onclick = () => { hist.filtroDef = b.dataset.fdef; renderHistorial(); }));
+    const m = $("#hMas"); if (m) m.onclick = () => { hist.verInc += 150; renderHistorial(); };
+    $$("#t-historial [data-abrir]").forEach((tr) => (tr.onclick = () => {
+      const id = tr.dataset.abrir;
+      if (est.incidentes.some((x) => x.id === id)) { est.sel = id; irTab("incidentes"); } else toast("Ese incidente ya no está en la ventana activa de la consola.", 4000);
+    }));
+    const csv = (filas) => filas.map((f) => f.map((x) => `"${String(x == null ? "" : x).replace(/"/g, '""')}"`).join(";")).join("\r\n");
+    $("#hCsvInc").onclick = () => descargar(`SAURON-incidentes-${diaDe(ahoraMs)}.csv`, "\ufeff" + csv([["Inicio", "Fin", "Id", "Puntaje", "Gravedad", "Título", "Detecciones", "Fuentes", "Tácticas", "Técnicas", "Entidades", "Estado"],
+      ...incs.map((i) => [fmtFecha(i.ts), fmtFecha(i.tsFin), i.id, i.score, V.SEV[i.sev], i.titulo, i.ndet, (i.fuentes || []).join(", "), (i.tacticas || []).map((t) => (V.TACTICAS[t] || {}).n || t).join(" > "), (i.tecnicas || []).join(", "), (i.entidades || []).map((e) => e.v).join(", "), i.estado])]), "text/csv;charset=utf-8");
+    $("#hCsvDef").onclick = () => descargar(`SAURON-defensa-${diaDe(ahoraMs)}.csv`, "\ufeff" + csv([["Fecha", "Estado", "Acción", "Objetivo", "Motivo", "Incidente", "Origen", "Aprobó", "Modo", "Resultado"],
+      ...reg.map((r) => [fmtFecha(r.ts * 1000), (ESTADO_ACC[r.estado] || [r.estado])[0], ACC[r.accion] || r.accion, r.objetivo, r.motivo, r.titulo_inc, r.origen, r.por, r.modo, r.resultado])]), "text/csv;charset=utf-8");
+  }
+
   function renderDefensa() {
     const s = $("#t-defensa"), d = V.vivo.defensa;
     if (!d) { s.innerHTML = `<div class="vacio">${V.vivo.conectado ? "Leyendo el estado de la defensa…" : "La defensa funciona con el servicio SAURON en este equipo."}</div>`; return; }
@@ -5433,6 +5645,7 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
     $("#bAjustes").onclick = abrirAjustes;
     $("#modoBanda").addEventListener("click", (e) => { if (e.target.closest("[data-modo=vivo]")) volverVivo(); });
     setInterval(pintarModo, 5000);
+    setInterval(() => { if (est.tab === "historial") cargarHistorial(); }, 20000);
     // buscador global y fichas
     const qG = $("#qG");
     qG.addEventListener("input", alEscribir);

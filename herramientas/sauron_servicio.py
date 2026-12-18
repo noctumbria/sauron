@@ -49,7 +49,7 @@ import sauron_exposicion
 import sauron_salud
 import sauron_auth  # noqa: E402  (inteligencia de IP, avisos, agentes de defensa y aprendizaje)
 
-VERSION = "1.8.5"
+VERSION = "1.9.0"
 CASA = os.path.join(os.path.expanduser("~"), ".sauron")
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ORIGENES_BASE = ["https://noctumbria.github.io", "null", "http://127.0.0.1", "http://localhost"]
@@ -2334,6 +2334,8 @@ def crear_manejador(srv, origenes, hosts=("127.0.0.1", "localhost")):
                                         "rdap_pendientes": len(srv.intel.pendientes)}, o)
             if partes == ["defensa"]:
                 return self._json(200, srv.defensa.estado(), o)
+            if partes == ["historial"]:  # incidentes de 90 días y registro completo de defensa
+                return self._json(200, srv.defensa.historial_publico(), o)
             if partes == ["movil"]:
                 return self._json(200, resumen_movil(srv), o)
             if partes == ["sigma"]:  # reglas Sigma activas, ya convertidas; con ?firma= igual responde sin reglas

@@ -430,6 +430,8 @@
   const RE_CAT_GRAVE = /malicious|malware|phishing|botnet|c&c|command and control|spyware|ransom/i;
   const RE_APP_IA = /openai|chatgpt|anthropic|claude|gemini|bard|copilot|deepseek|perplexity|mistral|poe\b/i;
   const RE_APP_GENERICA = /^(quic|ssl|https?|tls|unknown|unscanned|tcp|udp)/i;
+  // servicios SaaS que sondean solos cada pocos minutos (correo, chat, sincronización, actualizaciones)
+  const RE_APP_SAAS = /microsoft|office|outlook|teams|onedrive|sharepoint|skype|windows|azure|google|gmail|youtube|apple|icloud|whatsapp|facebook|meta\.|instagram|zoom|webex|slack|dropbox|spotify|openai|chatgpt|anthropic|claude|gemini|copilot|bitdefender|fortinet|forticlient|anydesk|teamviewer/i;
   const exfiltracion = {
     id: "exfiltracion", nombre: "Exfiltración y C2", icono: "salida",
     descripcion: "Salidas masivas de datos, comunicaciones periódicas (beaconing) y dominios maliciosos.",
@@ -479,7 +481,14 @@
           entidades: [{ t: "ip", v: r.k, rol: "objetivo" }, ...(corporativo ? [] : srcs.slice(0, 4).map((s0) => ({ t: "ip", v: s0, rol: "origen" })))],
         }));
       }
-      // beaconing
+      // beaconing: un implante habla desde 1-2 equipos; un destino que sondean muchos equipos es un servicio (Microsoft 365, ChatGPT…)
+      const pref = (ip, n) => ip.split(".").slice(0, n).join(".");
+      const prevalencia = new Map();
+      for (const e of salientes) for (const k of ["24:" + pref(e.dstip, 3), "16:" + pref(e.dstip, 2)]) {
+        if (!prevalencia.has(k)) prevalencia.set(k, new Set());
+        prevalencia.get(k).add(e.srcip);
+      }
+      const comun = (dst) => (prevalencia.get("24:" + pref(dst, 3)) || new Set()).size >= 4 || (prevalencia.get("16:" + pref(dst, 2)) || new Set()).size >= 8;
       const grupos = new Map();
       for (const e of salientes) {
         const k = e.srcip + ">" + e.dstip + ":" + e.dport;
@@ -497,6 +506,7 @@
         if (regulares < 0.7) continue;
         const [src, resto] = k.split(">");
         const dst = resto.split(":")[0];
+        if (comun(dst) || l.some((e) => RE_APP_SAAS.test(e.extra.app || "") || RE_APP_SAAS.test(e.extra.servicio || ""))) continue;
         out.push(det({
           detector: this.id, eventos: l, tactica: "TA0011", tecnica: "T1071.001", sev: regulares > 0.9 && l.length >= 20 ? 3 : 2,
           titulo: `Comunicación periódica (beaconing) de ${src} a ${dst} cada ~${Math.round(med / 1000)} s`,

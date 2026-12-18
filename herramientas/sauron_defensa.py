@@ -665,6 +665,9 @@ class Defensa(threading.Thread):
         self.aprendizaje = d.get("aprendizaje", {"supresiones": [], "memoria": {}, "triage": {}})
         self.metricas = d.get("metricas", {"incidentes": 0, "avisos": 0})
         self.incidentes = []
+        # historial permanente de incidentes (90 días): el motor solo ve la ventana activa
+        self.historial = {i["id"]: i for i in _leer("historial.json", {}).get("incidentes", []) if i.get("id")}
+        self._hist_guardado = 0
         self.motor = {"estado": "sin iniciar", "ultimo": None, "eventos": 0, "detecciones": 0, "error": ""}
         self.proc = None
         self.lock = threading.RLock()
@@ -947,6 +950,7 @@ class Defensa(threading.Thread):
             nuevos = [i["id"] for i in incs if i["id"] not in vistos]
             self.metricas["incidentes"] = self.metricas.get("incidentes", 0) + len(nuevos)
             self.metricas["ids"] = list(vistos | set(nuevos))[-5000:]
+            self.registrar_historial(incs, bool(nuevos))
         for inc in incs:
             try:
                 self.evaluar(inc)
@@ -954,6 +958,40 @@ class Defensa(threading.Thread):
             except Exception as e:
                 log(f"Defensa: {inc.get('id')}: {e}")
         self.guardar()
+
+    # ---------------------------------------------------------------- historial
+    def registrar_historial(self, incs, hay_nuevos):
+        t = ahora()
+        for i in incs:
+            dets = i.get("detecciones") or []
+            ents = {}
+            for d in dets:
+                for e in d.get("entidades") or []:
+                    if e.get("t") in ("host", "usuario", "ip") and e.get("v"):
+                        k = (e["t"], e["v"])
+                        ents[k] = ents.get(k, 0) + 1
+            h = self.historial.get(i["id"]) or {"id": i["id"], "visto": t}
+            h.update(titulo=i.get("titulo"), score=max(h.get("score") or 0, i.get("score") or 0), sev=max(h.get("sev") or 0, i.get("sev") or 0),
+                     ts=i.get("ts"), tsFin=max(h.get("tsFin") or 0, i.get("tsFin") or 0), fuentes=i.get("fuentes") or [], tacticas=i.get("tacticas") or [],
+                     tecnicas=sorted({d.get("tecnica") for d in dets if d.get("tecnica")}), detectores=sorted({d.get("detector") for d in dets if d.get("detector")}),
+                     ndet=max(h.get("ndet") or 0, len(dets)), p0=i.get("p0"), origen=i.get("origen"), ultimo=t,
+                     entidades=[{"t": k[0], "v": k[1], "n": n} for k, n in sorted(ents.items(), key=lambda x: -x[1])[:10]])
+            self.historial[i["id"]] = h
+        if hay_nuevos or t - self._hist_guardado > 300:
+            limite = t - 90 * 86400
+            self.historial = {k: v for k, v in self.historial.items() if (v.get("ultimo") or 0) >= limite}
+            if len(self.historial) > 6000:
+                self.historial = dict(sorted(self.historial.items(), key=lambda x: x[1].get("ultimo") or 0)[-6000:])
+            _guardar("historial.json", {"incidentes": list(self.historial.values())})
+            self._hist_guardado = t
+
+    def historial_publico(self):
+        t = ahora()
+        with self.lock:
+            tri = self.aprendizaje.get("triage", {})
+            incs = sorted(self.historial.values(), key=lambda x: -(x.get("ts") or 0))[:4000]
+            incs = [{**x, "activo": (x.get("ultimo") or 0) > t - 900, "estado": (tri.get(x["id"]) or {}).get("estado") or "Nuevo"} for x in incs]
+            return {"incidentes": incs, "registro": self.registro[-2000:][::-1], "modo": self.modo, "generado": t}
 
     # ---------------------------------------------------------------- aprendizaje
     def aprender(self, op, datos):

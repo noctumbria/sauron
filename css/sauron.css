@@ -557,3 +557,38 @@ nav.tabs button.on { border-bottom-color: var(--accent); }
 .usuario-chip b.rol-lector { border-color: #6aa9d6; color: #a9cff0; }
 .usuario-chip a { color: #ffb3ba; text-decoration: none; }
 body.rol-lector #t-defensa button.pri, body.rol-lector #t-defensa .btn.pri, body.rol-lector .triage, body.rol-lector [data-op] { display: none !important; }
+
+/* ---------- historial y repetición (1.9.0) */
+.hist-barra { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 12px 16px; margin-bottom: 16px; }
+.hist-barra #hQ { background: var(--bg2); border: 1px solid var(--line2); border-radius: 8px; padding: 7px 11px; }
+.hist-kpis { grid-template-columns: repeat(6, 1fr); }
+.hist-svg { width: 100%; height: 220px; display: block; }
+.hist-svg .ax { fill: var(--muted); font-size: 11px; }
+.hist-ley { display: flex; gap: 14px; flex-wrap: wrap; padding: 0 16px 14px; color: var(--muted); font-size: 12px; align-items: center; }
+.hist-ley span { display: inline-flex; gap: 6px; align-items: center; }
+.hist-ley i { width: 11px; height: 11px; border-radius: 3px; display: inline-block; }
+.hist-ley i.pt { border-radius: 50%; background: #fff; border: 2px solid #e8324a; }
+.hist-mat-wrap { overflow-x: auto; padding: 0 16px 10px; }
+.hist-mat { border-collapse: separate; border-spacing: 3px; font-size: 11.5px; width: 100%; }
+.hist-mat th { color: var(--muted); font-weight: 500; text-align: center; white-space: nowrap; }
+.hist-mat td { text-align: center; border-radius: 4px; height: 26px; min-width: 30px; border: 1px solid var(--line); color: #fff; font-weight: 600; }
+.hist-mat td.tac { text-align: left; border: 0; color: var(--text); font-weight: 400; white-space: nowrap; padding-right: 8px; }
+.hist-top { display: grid; grid-template-columns: minmax(0, 1.4fr) 1fr 34px; gap: 10px; align-items: center; padding: 5px 0; font-size: 12.5px; cursor: pointer; }
+.hist-top .x { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hist-top .b { background: var(--panel2); border-radius: 99px; height: 8px; overflow: hidden; }
+.hist-top .b i { display: block; height: 100%; background: linear-gradient(90deg, #8f1d2c, #ff3b4e); border-radius: 99px; }
+.hist-top b { text-align: right; font-variant-numeric: tabular-nums; }
+.hist-filtros { display: flex; gap: 6px; flex-wrap: wrap; padding: 0 16px 12px; }
+.hist-tabla { max-height: 520px; overflow: auto; }
+.hist-activo { cursor: pointer; }
+.hist-activo:hover td { background: var(--panel2); }
+.punto-vivo { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--s4); margin-right: 6px; box-shadow: 0 0 0 0 rgba(255,59,78,.6); animation: pulso-vivo 1.6s infinite; }
+.vivo-pulso { font-size: 12px; }
+@keyframes pulso-vivo { 0% { box-shadow: 0 0 0 0 rgba(255,59,78,.55); } 70% { box-shadow: 0 0 0 7px rgba(255,59,78,0); } 100% { box-shadow: 0 0 0 0 rgba(255,59,78,0); } }
+.repro-ayuda { display: flex; gap: 6px 14px; align-items: center; flex-wrap: wrap; padding: 10px 18px 0; font-size: 12.5px; color: var(--muted); }
+.repro-ayuda > b { color: var(--text); }
+.repro-ayuda > span:first-of-type { flex: 1; min-width: 300px; }
+.repro-ayuda .hist-ley { padding: 0; }
+.btn.vivo-on { border-color: var(--s4); color: #ffd3d8; box-shadow: inset 0 0 0 1px rgba(255,59,78,.35); }
+@media (max-width: 1100px) { .hist-kpis { grid-template-columns: repeat(3, 1fr); } }
+@media (max-width: 700px) { .hist-kpis { grid-template-columns: repeat(2, 1fr); } }
