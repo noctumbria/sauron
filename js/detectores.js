@@ -331,8 +331,8 @@
           out.push(det({ detector: this.id, eventos: [e], tactica: "TA0003", tecnica: "", sev: 1, titulo: `Equipo nuevo en el dominio: ${e.host}`,
             resumen: e.detalle, entidades: [{ t: "host", v: e.host, rol: "objetivo" }] }));
         } else if (e.tipo === "grupo-alta" && (e.extra.privilegiado || RE_GRUPO_PRIV.test(e.extra.grupo || ""))) {
-          const top = RE_GRUPO_TOP.test(e.extra.grupo);
-          out.push(det({ detector: this.id, eventos: [e], tactica: "TA0004", tecnica: "T1098", sev: top ? 4 : 3,
+          const top = RE_GRUPO_TOP.test(e.extra.grupo), excepcion = /^exc-/i.test(e.extra.grupo || "");
+          out.push(det({ detector: this.id, eventos: [e], tactica: "TA0004", tecnica: "T1098", sev: top ? 4 : excepcion ? 2 : 3,
             titulo: `Alta en grupo privilegiado «${e.extra.grupo}»: ${e.usuario}`,
             resumen: `${e.actor ? `Lo hizo ${e.actor}` : "Alta"}${e.host ? ` en ${e.host}` : ""}${fuera ? ", fuera de horario" : ""}.`,
             entidades: [{ t: "usuario", v: e.usuario, rol: "objetivo" }, { t: "usuario", v: e.actor, rol: "origen" }, { t: "host", v: e.host, rol: "rel" }] }));

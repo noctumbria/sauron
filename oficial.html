@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'self' http://127.0.0.1:* http://localhost:*; font-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'self'; manifest-src 'self'; form-action 'none'; base-uri 'none'">
-<script>window.SAURON_EDICION = "oficial"; window.SAURON_VERSION = "1.9.0";</script>
+<script>window.SAURON_EDICION = "oficial"; window.SAURON_VERSION = "1.9.1";</script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SAURON OFICIAL · Centro de Operaciones de Seguridad</title>
 <meta name="description" content="SAURON convierte miles de líneas de registros (firewall, dominio, Microsoft 365, antivirus, Linux) en incidentes con su historia de ataque. Corre en el navegador, sin red.">
@@ -1715,8 +1715,8 @@ body.rol-lector #t-defensa button.pri, body.rol-lector #t-defensa .btn.pri, body
           out.push(det({ detector: this.id, eventos: [e], tactica: "TA0003", tecnica: "", sev: 1, titulo: `Equipo nuevo en el dominio: ${e.host}`,
             resumen: e.detalle, entidades: [{ t: "host", v: e.host, rol: "objetivo" }] }));
         } else if (e.tipo === "grupo-alta" && (e.extra.privilegiado || RE_GRUPO_PRIV.test(e.extra.grupo || ""))) {
-          const top = RE_GRUPO_TOP.test(e.extra.grupo);
-          out.push(det({ detector: this.id, eventos: [e], tactica: "TA0004", tecnica: "T1098", sev: top ? 4 : 3,
+          const top = RE_GRUPO_TOP.test(e.extra.grupo), excepcion = /^exc-/i.test(e.extra.grupo || "");
+          out.push(det({ detector: this.id, eventos: [e], tactica: "TA0004", tecnica: "T1098", sev: top ? 4 : excepcion ? 2 : 3,
             titulo: `Alta en grupo privilegiado «${e.extra.grupo}»: ${e.usuario}`,
             resumen: `${e.actor ? `Lo hizo ${e.actor}` : "Alta"}${e.host ? ` en ${e.host}` : ""}${fuera ? ", fuera de horario" : ""}.`,
             entidades: [{ t: "usuario", v: e.usuario, rol: "objetivo" }, { t: "usuario", v: e.actor, rol: "origen" }, { t: "host", v: e.host, rol: "rel" }] }));
