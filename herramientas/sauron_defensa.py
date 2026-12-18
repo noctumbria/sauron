@@ -662,6 +662,9 @@ class Defensa(threading.Thread):
         d = _leer("defensa.json", {})
         self.registro = d.get("registro", [])
         self.notificados = d.get("notificados", {})
+        # huellas de lo ya avisado: el id de un incidente cambia cuando la ventana de análisis avanza
+        # (lleva la hora de su primera detección); la huella no, así el mismo incidente no se avisa 30 veces
+        self.huellas = d.get("huellas", {})
         self.aprendizaje = d.get("aprendizaje", {"supresiones": [], "memoria": {}, "triage": {}})
         self.metricas = d.get("metricas", {"incidentes": 0, "avisos": 0})
         self.incidentes = []
@@ -675,8 +678,10 @@ class Defensa(threading.Thread):
     # ---------------------------------------------------------------- persistencia y estado
     def guardar(self):
         with self.lock:
+            limite = ahora() - 86400
+            self.huellas = {k: v for k, v in self.huellas.items() if v.get("ts", 0) >= limite}
             _guardar("defensa.json", {"registro": self.registro[-2000:], "notificados": dict(list(self.notificados.items())[-3000:]),
-                                      "aprendizaje": self.aprendizaje, "metricas": self.metricas})
+                                      "aprendizaje": self.aprendizaje, "metricas": self.metricas, "huellas": self.huellas})
 
     def agente_cfg(self, aid):
         base = dict(AGENTES[aid])
@@ -911,12 +916,34 @@ class Defensa(threading.Thread):
                               "alta" if sev >= 4 else "media", bool(ag["auto"] and sev >= 4), {"upn": u if "@" in u else ""})
 
     # ---------------------------------------------------------------- avisos
+    @staticmethod
+    def huellas_de(inc):
+        """Rasgos estables de un incidente: su actor principal y sus detecciones más graves (sin horas ni cantidades)."""
+        h = set()
+        for k in ("p0", "origen"):
+            v = (inc.get(k) or {}).get("v")
+            if v:
+                h.add("ent:" + str(v).lower())
+        dets = sorted(inc.get("detecciones") or [], key=lambda d: -(d.get("sev") or 0))
+        for d in dets[:3]:
+            if d.get("firma"):
+                h.add("det:" + d["firma"])
+        return h
+
     def avisar_incidente(self, inc):
         umbral = int((self.srv.cfg.get("avisos") or {}).get("umbral", 3))
         sev = inc.get("sev", 1)
         if sev < umbral or self.notificados.get(inc["id"], 0) >= sev:
             return
         self.notificados[inc["id"]] = sev
+        # ¿ya se avisó este mismo incidente (con otro id) en las últimas 12 h, con igual o mayor gravedad?
+        hs = self.huellas_de(inc)
+        visto = [self.huellas[h] for h in hs if h in self.huellas and self.huellas[h].get("ts", 0) >= ahora() - 12 * 3600]
+        for h in hs:
+            prev = self.huellas.get(h) or {}
+            self.huellas[h] = {"ts": ahora() if not visto else prev.get("ts", ahora()), "sev": max(sev, prev.get("sev", 0))}
+        if visto and max(v.get("sev", 0) for v in visto) >= sev:
+            return
         etq = {4: "CRÍTICO", 3: "ALTO"}.get(sev, "MEDIO")
         p0, org = inc.get("p0") or {}, inc.get("origen") or {}
         props = [r for r in self.registro if r.get("incidente") == inc["id"] and r["estado"] in ("propuesta", "ejecutada", "simulada")]
