@@ -489,7 +489,8 @@
           titulo: ia ? `Subida a IA generativa: ${fmtBytes(total)} de ${src} a ${app}` : app ? `Subida grande a ${app}: ${fmtBytes(total)} desde ${src}` : `Salida masiva de datos: ${fmtBytes(total)} de ${src} a ${dst}`,
           resumen: `${sesiones} sesión(es) hacia ${dst}${r.ev[0].extra.paisDestino ? ` (${r.ev[0].extra.paisDestino})` : ""} en ${fmtDur(r.ev[r.ev.length - 1].ts - r.ev[0].ts)}.` +
             (ia ? " Información de la empresa enviada a un servicio de IA externo: revisar qué se compartió y si está permitido." : app ? " Servicio conocido identificado por el firewall; informativo salvo que el volumen no calce con el uso normal." : " Destino sin aplicación conocida: revisar qué equipo y qué proceso enviaron los datos."),
-          entidades: [{ t: "ip", v: src, rol: "origen" }, { t: "ip", v: dst, rol: "objetivo" }],
+          // un servicio conocido (OneDrive, Teams…) lo usan todos: su IP no debe amarrar a equipos que no tienen relación
+          entidades: app ? [{ t: "ip", v: src, rol: "origen" }] : [{ t: "ip", v: src, rol: "origen" }, { t: "ip", v: dst, rol: "objetivo" }],
         }));
       }
       // Escritorio remoto (RDP) saliente hacia internet
