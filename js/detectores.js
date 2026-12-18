@@ -552,8 +552,29 @@
         if (!ioc && hashes.length) { const raw = (e.raw || "").toLowerCase(); const h = hashes.find((x) => raw.includes(x)); if (h) { ioc = h; campo = "hash"; } }
         if (ioc) hits.push({ e, ioc, campo });
       }
+      // Ruido de fondo de internet: IPs de mala reputación que intentan ENTRAR y el firewall bloquea en todo.
+      // Va en UNA detección por ráfaga (no una por IP), sin entidades que enlacen: si no, cientos de escáneres
+      // (Modat, Censys…) forman un «incidente» gigante e ilegible. Si alguna pasó, queda fuera y se ve aparte.
+      const porIP = new Map();
+      for (const h of hits) if (h.campo === "srcip") { if (!porIP.has(h.ioc)) porIP.set(h.ioc, []); porIP.get(h.ioc).push(h); }
+      const ruidoIPs = new Set([...porIP].filter(([, l]) => l.every((h) => h.e.accion === "bloqueo")).map(([ip]) => ip));
+      const ruido = hits.filter((h) => h.campo === "srcip" && ruidoIPs.has(h.ioc));
+      for (const r of rafagas(ruido.map((h) => Object.assign(Object.create(h.e), { __h: h })), () => "ruido", 3600e3)) {
+        const ips = uniq(r.ev.map((x) => x.__h.ioc));
+        const quien = {};
+        for (const ip of ips) { const i = (c.iocInfo || {})[ip] || ""; const dueno = i.split(" · ").pop() || "sin dueño conocido"; quien[dueno] = (quien[dueno] || 0) + 1; }
+        const topQ = Object.entries(quien).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([q, n]) => `${q} (${n})`).join(", ");
+        const destinos = uniq(r.ev.map((x) => x.dstip).filter(Boolean));
+        out.push(det({
+          detector: this.id, eventos: r.ev.map((x) => x.__h.e).slice(0, 400), tactica: "TA0043", tecnica: "T1595", sev: 1,
+          titulo: `Ruido de internet bloqueado: ${ips.length} IP(s) de mala reputación intentaron entrar`,
+          resumen: `${r.ev.length.toLocaleString("es-CL")} intentos contra ${destinos.length} IP(s) públicas nuestras; el firewall los bloqueó todos. Quiénes: ${topQ}. Es el escaneo constante de internet (empresas de escaneo y bots); no requiere acción salvo que alguna IP haya pasado, que se informa aparte.`,
+          entidades: [],
+        }));
+      }
       const porClave = new Map();
       for (const h of hits) {
+        if (h.campo === "srcip" && ruidoIPs.has(h.ioc)) continue;
         const otro = h.campo === "srcip" ? h.e.dstip || h.e.host : h.e.srcip || h.e.host;
         const k = h.ioc + "|" + otro;
         if (!porClave.has(k)) porClave.set(k, []);
@@ -574,7 +595,8 @@
             detector: this.id, eventos, tactica: t === "hash" ? "TA0002" : saliente ? "TA0011" : "TA0001", tecnica: t === "hash" ? "" : saliente ? "T1071" : "T1190",
             sev: bloqueado ? 1 : saliente ? 4 : 3,
             titulo: info ? `${saliente ? "Comunicación con" : "Conexión desde"} IP de mala reputación: ${h0.ioc}${bloqueado ? " (bloqueada por el firewall)" : ""}` : `Indicador de compromiso: ${h0.ioc}`,
-            resumen: `${eventos.length} evento(s) de ${uniq(eventos.map((e) => e.fuente)).join(", ")} ${info ? `con una IP que figura en: ${info}` : "coinciden con tu lista de IOC"}${internoParte ? `, involucrando a ${internoParte}` : ""}.${bloqueado ? " El firewall ya la bloqueó." : ""}`,
+            resumen: `${eventos.length} evento(s) de ${uniq(eventos.map((e) => e.fuente)).join(", ")} ${info ? `con una IP que figura en: ${info}` : "coinciden con tu lista de IOC"}${internoParte ? `, involucrando a ${internoParte}` : ""}.${bloqueado ? " El firewall ya la bloqueó." : ""}` +
+              (!bloqueado && !saliente ? (() => { const ok = eventos.filter((e) => e.accion !== "bloqueo"); const pts = uniq(ok.map((e) => e.dport).filter(Boolean)); return ` Pasaron ${ok.length} de ${eventos.length} conexiones${pts.length ? `, al puerto ${pts.slice(0, 5).join(", ")}` : ""}: revisa qué servicio expuesto respondió.`; })() : ""),
             entidades: [t === "hash" ? null : { t, v: h0.ioc, rol: h0.campo === "srcip" ? "origen" : "objetivo" },
               internoParte ? { t: "ip", v: internoParte, rol: h0.campo === "srcip" ? "objetivo" : "origen" } : null,
               { t: "host", v: h0.e.host, rol: "rel" }],
