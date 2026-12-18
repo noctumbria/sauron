@@ -146,6 +146,7 @@ function inicio() {
       <div class="kpi"><b>${k.ejecutadas24}</b><span>defensas 24 h</span></div>
       <div class="kpi"><b>${k.postura}</b><span>postura AD /100</span></div>
       <div class="kpi ${k.anci_expuestas ? "alerta" : ""}"><b>${k.anci_expuestas}</b><span>ANCI expuestas</span></div>
+      ${k.bitdefender ? `<div class="kpi ${k.bitdefender.sin_bitdefender ? "alerta" : ""}"><b>${k.bitdefender.sin_bitdefender}</b><span>PC sin Bitdefender (${k.bitdefender.porcentaje ?? "—"}% cubierto)</span></div>` : ""}
     </div>
     ${D.propuestas.length ? `<div class="card" style="border-color:var(--rojo)"><h3>🛡️ Esperan tu decisión</h3>${D.propuestas.slice(0, 2).map((r) => `<div class="fila"><div class="t"><b>${esc(ACC[r.accion] || r.accion)}: ${esc(r.objetivo)}</b><small>${esc((r.motivo || "").slice(0, 90))}</small></div></div>`).join("")}<div class="btns"><button class="btn pri" onclick="ir('defensa')">Ver y decidir (${D.propuestas.length})</button></div></div>` : ""}
     <div class="card"><h3>Incidentes altos y críticos</h3>${top.length ? top.map(filaInc).join("") : `<div class="vacio">Sin incidentes altos ni críticos en la ventana.</div>`}</div>

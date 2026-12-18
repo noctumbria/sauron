@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'self' http://127.0.0.1:* http://localhost:*; font-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'self'; manifest-src 'self'; form-action 'none'; base-uri 'none'">
-<script>window.SAURON_EDICION = "beta"; window.SAURON_VERSION = "1.9.4";</script>
+<script>window.SAURON_EDICION = "beta"; window.SAURON_VERSION = "1.10.0";</script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SAURON BETA · Demostración con datos ficticios</title>
 <meta name="description" content="SAURON convierte miles de líneas de registros (firewall, dominio, Microsoft 365, antivirus, Linux) en incidentes con su historia de ataque. Corre en el navegador, sin red.">
@@ -606,6 +606,14 @@ body.rol-lector #t-defensa button.pri, body.rol-lector #t-defensa .btn.pri, body
 .btn.vivo-on { border-color: var(--s4); color: #ffd3d8; box-shadow: inset 0 0 0 1px rgba(255,59,78,.35); }
 @media (max-width: 1100px) { .hist-kpis { grid-template-columns: repeat(3, 1fr); } }
 @media (max-width: 700px) { .hist-kpis { grid-template-columns: repeat(2, 1fr); } }
+
+/* ---------- cobertura de Bitdefender (1.10.0) */
+.cob-kpis { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; padding: 0 16px 14px; }
+.cob-kpis > div { background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; display: flex; flex-direction: column; }
+.cob-kpis b { font-size: 22px; font-variant-numeric: tabular-nums; }
+.cob-kpis span { color: var(--muted); font-size: 12px; }
+.cob-kpis .mal b { color: var(--s4); }
+@media (max-width: 900px) { .cob-kpis { grid-template-columns: repeat(2, 1fr); } }
 
 </style>
 </head>
@@ -5541,6 +5549,55 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
     const peso = { 4: 0.10, 3: 0.06, 2: 0.03, 1: 0.01 };
     return Math.round(100 * hall.reduce((a, h) => a * (1 - (peso[h.sev] || 0)), 1));
   }
+  // ================================================================== cobertura de Bitdefender (Postura)
+  const cobUI = { filtro: "faltan", q: "" };
+  const COB_ETQ = { desconocido: ["Nunca visto por GravityZone", "s4"], sin_agente: ["Sin agente", "s3"], protegido: ["Protegido", "s1"] };
+  const COB_F = {
+    faltan: (x) => x.estado !== "protegido", desconocido: (x) => x.estado === "desconocido", sin_agente: (x) => x.estado === "sin_agente",
+    servidores: (x) => x.estado !== "protegido" && x.tipo === "servidor", red: (x) => x.estado !== "protegido" && x.fuentes.includes("Red (DHCP)"),
+    protegido: (x) => x.estado === "protegido", todos: () => true,
+  };
+  function panelCobertura(bd) {
+    const c = bd.cobertura;
+    if (!c) return "";
+    const r = c.resumen || {};
+    const q = cobUI.q.trim().toLowerCase();
+    const filas = c.equipos.filter(COB_F[cobUI.filtro] || COB_F.faltan).filter((x) => !q || [x.nombre, x.ip, x.so, x.mac].join(" ").toLowerCase().includes(q));
+    const n = (k) => c.equipos.filter(COB_F[k]).length;
+    const botones = [["faltan", "Sin protección"], ["desconocido", "Nunca vistos por GravityZone"], ["sin_agente", "Sin agente"], ["servidores", "Servidores"], ["red", "Conectados ahora"], ["protegido", "Protegidos"], ["todos", "Todos"]];
+    return `<div class="panel" id="panelCob" style="margin-top:16px"><h3>Cobertura de Bitdefender <span class="muted" style="font-weight:400;font-size:12.5px">· computadores activos en los últimos ${c.dias} días según AD, Entra ID y la red, cruzados con GravityZone</span></h3>
+      <div class="cob-kpis">
+        <div><b>${r.porcentaje ?? "—"}%</b><span>cobertura</span></div><div><b>${r.protegidos ?? 0}</b><span>protegidos de ${r.activos ?? 0}</span></div>
+        <div class="${r.sin_bitdefender ? "mal" : ""}"><b>${r.sin_bitdefender ?? 0}</b><span>sin Bitdefender</span></div>
+        <div class="${r.servidores_sin ? "mal" : ""}"><b>${r.servidores_sin ?? 0}</b><span>servidores sin Bitdefender</span></div>
+        <div class="${r.en_red_ahora ? "mal" : ""}"><b>${r.en_red_ahora ?? 0}</b><span>sin protección conectados ahora</span></div>
+      </div>
+      <div class="hist-filtros" style="align-items:center">${botones.map(([k, l]) => `<button class="btn peq ${cobUI.filtro === k ? "pri" : ""}" data-cob="${k}">${l} · ${n(k)}</button>`).join("")}
+        <input id="cobQ" placeholder="Buscar equipo, IP o MAC…" value="${esc(cobUI.q)}" style="flex:1;min-width:180px;background:var(--bg2);border:1px solid var(--line2);border-radius:8px;padding:6px 10px">
+        <button class="btn peq" id="cobCsv">⬇ CSV</button></div>
+      <div class="hist-tabla"><table class="t"><thead><tr><th>Equipo</th><th>Estado</th><th>Dónde aparece</th><th>Última actividad</th><th>IP · MAC</th><th>Sistema</th></tr></thead><tbody>
+        ${filas.slice(0, 500).map((x) => `<tr><td><span class="fg-link mono" ${fgAttr("host", x.nombre.toLowerCase())}><b>${esc(x.nombre)}</b></span>${x.tipo === "servidor" ? ' <span class="chip s3">servidor</span>' : ""}</td>
+          <td><span class="chip ${COB_ETQ[x.estado][1]}">${COB_ETQ[x.estado][0]}</span><div class="muted" style="font-size:11.5px;margin-top:3px">${esc(x.nota || "")}</div></td>
+          <td>${x.fuentes.map((f) => `<span class="chip" style="margin:0 4px 4px 0">${esc(f)}</span>`).join("")}</td>
+          <td class="mono" style="white-space:nowrap">${x.ultimo ? fmtFecha(x.ultimo * 1000).slice(0, 10) : "—"}${x.fuentes.includes("Red (DHCP)") ? '<br><span class="punto-vivo"></span><span class="muted">en la red ahora</span>' : ""}</td>
+          <td class="mono" style="font-size:12px">${esc(x.ip || "—")}${x.mac ? `<br><span class="muted">${esc(x.mac)}</span>` : ""}</td><td style="font-size:12px">${esc(x.so || "—")}</td></tr>`).join("") || `<tr><td colspan="6" class="muted">Nada en este filtro.${cobUI.filtro === "faltan" ? " Todos los computadores activos tienen Bitdefender." : ""}</td></tr>`}
+      </tbody></table></div>
+      <div class="muted" style="padding:10px 16px 14px;font-size:12px">«Nunca visto por GravityZone» es lo más riesgoso: la consola de Bitdefender ni siquiera lo lista. Los equipos personales registrados en Entra ID (${c.personales || 0}) no se cuentan. Un equipo que ya no existe sale de esta lista al deshabilitarlo en el AD.</div>
+    </div>`;
+  }
+  function enlazarCobertura(bd) {
+    $$("[data-cob]").forEach((b) => (b.onclick = () => { cobUI.filtro = b.dataset.cob; renderPostura(); const p = $("#panelCob"); if (p) p.scrollIntoView({ block: "start" }); }));
+    const qi = $("#cobQ");
+    let tq;
+    if (qi) qi.oninput = (e) => { clearTimeout(tq); tq = setTimeout(() => { cobUI.q = e.target.value; const pos = e.target.selectionStart; renderPostura(); const n = $("#cobQ"); n.focus(); n.setSelectionRange(pos, pos); }, 250); };
+    const b = $("#cobCsv");
+    if (b) b.onclick = () => {
+      const c = bd.cobertura;
+      const csv = (f) => f.map((r) => r.map((x) => `"${String(x == null ? "" : x).replace(/"/g, '""')}"`).join(";")).join("\r\n");
+      const filas = c.equipos.map((x) => [x.nombre, x.tipo, COB_ETQ[x.estado][0], x.nota, x.fuentes.join(", "), x.ultimo ? fmtFecha(x.ultimo * 1000) : "", x.ip, x.mac, x.so]);
+      descargar(`SAURON-cobertura-bitdefender-${new Date().toISOString().slice(0, 10)}.csv`, "\ufeff" + csv([["Equipo", "Tipo", "Estado", "Detalle", "Dónde aparece", "Última actividad", "IP", "MAC", "Sistema"], ...filas]), "text/csv;charset=utf-8");
+    };
+  }
   function renderPostura() {
     const s = $("#t-postura"), inv = V.vivo.inventario;
     if (!inv || !Object.keys(inv).length) {
@@ -5562,8 +5619,10 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
         ${kpi(ra.privilegiados ?? "—", "cuentas con privilegios en el AD", ra.privilegiados > 10 ? "alerta" : "")}
         ${kpi(`${ra.equipos_habilitados ?? "—"}`, `equipos en el dominio · ${(ra.dcs || []).length} DC · ${ra.gpos ?? "—"} GPO`)}
         ${kpi(`${re.admins_globales ?? "—"}`, `administradores globales en Entra ID (${re.cuentas ?? "—"} cuentas, ${re.invitados ?? "—"} invitados)`, re.admins_globales > 4 ? "alerta" : "")}
-        ${kpi(`${rb.protegidos ?? "—"}<span class="kpi-s"> / ${rb.equipos ?? "—"}</span>`, `equipos protegidos por Bitdefender${rb.sin_agente ? ` · ${rb.sin_agente} sin agente` : ""}`)}
+        ${rb.cobertura ? kpi(`${rb.cobertura.protegidos}<span class="kpi-s"> / ${rb.cobertura.activos}</span>`, `computadores activos con Bitdefender${rb.cobertura.sin_bitdefender ? ` · <b style="color:var(--s4)">${rb.cobertura.sin_bitdefender} sin protección</b>` : ""}`, rb.cobertura.sin_bitdefender ? "alerta" : "")
+          : kpi(`${rb.protegidos ?? "—"}<span class="kpi-s"> / ${rb.equipos ?? "—"}</span>`, `equipos protegidos por Bitdefender${rb.sin_agente ? ` · ${rb.sin_agente} sin agente` : ""}`)}
       </div>
+      ${panelCobertura(bd)}
       <div class="panel" style="margin-top:16px"><h3>Hallazgos priorizados</h3>
         ${hall.map((h) => `<div class="hallazgo s${h.sev}"><div class="h-cab"><span class="chip s${h.sev}">${V.SEV[h.sev]}</span><span class="chip">${esc(h.origen)}</span><b>${esc(h.titulo)}</b></div>
           <div class="h-det">${esc(h.detalle)}</div><div class="h-acc"><b>Qué hacer:</b> ${esc(h.accion)}</div>
@@ -5577,6 +5636,7 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
       </div>
       <div class="panel" style="margin-top:16px"><h3>Sistemas operativos con Bitdefender</h3><div class="ents">${(rb.sistemas || []).map(([so, n]) => `<span class="chip">${esc(so)} · <b>${n}</b></span>`).join("")}</div>
         <div class="muted" style="padding:0 16px 14px;font-size:12.5px">Política de contraseñas del dominio: largo mínimo ${ra.politica ? ra.politica.largo_min : "—"}, bloqueo tras ${ra.politica ? ra.politica.umbral_bloqueo : "—"} intentos, historial de ${ra.politica ? ra.politica.historial : "—"}, vigencia ${ra.politica ? ra.politica.vigencia_dias : "—"} días.</div></div>`;
+    enlazarCobertura(bd);
   }
 
   // ================================================================== presentación guiada

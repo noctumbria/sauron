@@ -49,7 +49,7 @@ import sauron_exposicion
 import sauron_salud
 import sauron_auth  # noqa: E402  (inteligencia de IP, avisos, agentes de defensa y aprendizaje)
 
-VERSION = "1.9.4"
+VERSION = "1.10.0"
 CASA = os.path.join(os.path.expanduser("~"), ".sauron")
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ORIGENES_BASE = ["https://noctumbria.github.io", "null", "http://127.0.0.1", "http://localhost"]
@@ -1162,14 +1162,121 @@ class Bitdefender(Fuente):
         sin = [e for e in equipos if not e.get("isManaged")]
         so = collections.Counter((e.get("operatingSystemVersion") or "s/i").split(" (")[0] for e in equipos)
         hall = []
-        if sin:
-            hall.append({"origen": "Bitdefender", "sev": 3, "titulo": f"{len(sin)} equipo{'s' if len(sin) != 1 else ''} conocido{'s' if len(sin) != 1 else ''} sin el agente de Bitdefender",
-                         "detalle": "Aparecen en la red pero no están protegidos ni reportan.", "objetos": sorted(e.get("name", "?") for e in sin)[:300], "n": len(sin), "tipo": "equipos",
-                         "accion": "Instalar el agente o confirmar que esos equipos ya no existen."})
+        cob = cobertura_bitdefender(self.srv)
+        if cob:
+            falta = [x for x in cob["equipos"] if x["estado"] != "protegido"]
+            srvs = [x for x in falta if x["tipo"] == "servidor"]
+            if falta:
+                hall.append({"origen": "Bitdefender", "sev": 4 if srvs else 3,
+                             "titulo": f"{len(falta)} computador{'es' if len(falta) != 1 else ''} activo{'s' if len(falta) != 1 else ''} sin Bitdefender"
+                                       + (f" ({len(srvs)} servidor{'es' if len(srvs) != 1 else ''})" if srvs else ""),
+                             "detalle": f"Cruce de AD, Entra ID y la red del FortiGate con GravityZone (actividad en los últimos {cob['dias']} días). "
+                                        "Incluye los que GravityZone nunca vio, que su propia consola no muestra.",
+                             "objetos": [f"{x['nombre']} ({'servidor, ' if x['tipo'] == 'servidor' else ''}{'nunca visto por GravityZone' if x['estado'] == 'desconocido' else 'sin agente'})" for x in falta][:300],
+                             "n": len(falta), "tipo": "equipos", "accion": "Instalar el agente (paquete de GravityZone o despliegue por GPO) o confirmar que el equipo ya no existe y deshabilitarlo en el AD."})
         self.srv.inventario["bitdefender"] = {"resumen": {"equipos": len(equipos), "protegidos": len(equipos) - len(sin), "sin_agente": len(sin),
-                                                          "sistemas": so.most_common(8)}, "hallazgos": hall, "leido": ahora()}
+                                                          "sistemas": so.most_common(8), "cobertura": (cob or {}).get("resumen")},
+                                              "cobertura": cob, "hallazgos": hall, "leido": ahora()}
         self.ultimo_inv = ahora()
 
+
+
+# ---------------------------------------------------------------------- cobertura de Bitdefender
+RE_PC_SUELTO = re.compile(r"^(DESKTOP|LAPTOP|PC|WIN)-[A-Z0-9]{5,}$|-(NB|PC|NT)\d*$")
+
+
+def _nombre_corto(n):
+    n = str(n or "").strip().split(".")[0].upper()
+    return n[:-1] if n.endswith("$") else n
+
+
+def _mac_norm(m):
+    return re.sub(r"[^0-9a-f]", "", str(m or "").lower())
+
+
+def _iso_epoch(t):
+    try:
+        import calendar
+        return calendar.timegm(time.strptime(str(t)[:19], "%Y-%m-%dT%H:%M:%S")) if t else 0
+    except ValueError:
+        return 0
+
+
+def cobertura_bitdefender(srv, dias=45):
+    """Cruza los computadores activos (AD, Entra ID y la red del FortiGate) con GravityZone.
+    GravityZone solo conoce lo que descubrió: un PC que nunca vio no aparece en su lista, y es el más peligroso."""
+    bd = srv.fichas.get("bitdefender")
+    if bd is None:
+        return None
+    t = ahora()
+    lim = t - dias * 86400
+    gz, gz_mac = {}, {}
+    for b in bd:
+        for n in {_nombre_corto(b.get("nombre")), _nombre_corto(b.get("fqdn"))} - {""}:
+            g = gz.setdefault(n, {"protegido": False, "registros": 0, "politica": ""})
+            g["protegido"] = g["protegido"] or b.get("protegido")
+            g["registros"] += 1
+            g["politica"] = g["politica"] or b.get("politica") or ""
+        for m in b.get("macs") or []:
+            if _mac_norm(m):
+                gz_mac[_mac_norm(m)] = gz_mac.get(_mac_norm(m)) or bool(b.get("protegido"))
+    eqs = {}
+
+    def reg(nombre, fuente, ultimo=0, **kw):
+        n = _nombre_corto(nombre)
+        if not n:
+            return None
+        e = eqs.setdefault(n, {"nombre": n, "fuentes": [], "ultimo": 0, "so": "", "ip": "", "mac": "", "tipo": "equipo"})
+        if fuente not in e["fuentes"]:
+            e["fuentes"].append(fuente)
+        e["ultimo"] = max(e["ultimo"], ultimo or 0)
+        for k, v in kw.items():
+            if v and (not e.get(k) or (k == "tipo" and v == "servidor")):
+                e[k] = v
+        return e
+
+    for q in (srv.fichas.get("ad") or {}).get("equipos") or []:
+        so = q.get("so") or ""
+        if int(q.get("uac") or 0) & 2 or (so and not re.search(r"windows|mac", so, re.I)):
+            continue
+        u = float(q.get("ultimo") or 0)
+        if u >= lim:
+            reg(q.get("nombre"), "AD", u, so=so, tipo="servidor" if "server" in so.lower() else "equipo")
+    personales = 0
+    pcs = (srv.exposicion.est.get("pcs") if getattr(srv, "exposicion", None) else None) or {}
+    for n, d in pcs.items():
+        u = _iso_epoch(d.get("visto"))
+        if u < lim:
+            continue
+        if d.get("tipo") == "Workplace":  # registrado por la persona (equipo personal): no se le exige el agente
+            if _nombre_corto(n) not in eqs:
+                personales += 1
+            continue
+        reg(n, "Entra ID", u, so=f"Windows {d.get('v') or ''}".strip())
+    for ip, d in (srv.fichas.get("dhcp") or {}).items():
+        n = _nombre_corto(d.get("n"))
+        if n and (n in eqs or RE_PC_SUELTO.search(n)):
+            reg(n, "Red (DHCP)", t, ip=ip, mac=d.get("mac") or "")
+    out = []
+    for e in eqs.values():
+        g = gz.get(e["nombre"])
+        por_mac = gz_mac.get(_mac_norm(e["mac"])) if e["mac"] else None
+        if (g and g["protegido"]) or por_mac:
+            estado, nota = "protegido", (g or {}).get("politica") or ""
+        elif g or por_mac is False:
+            estado, nota = "sin_agente", "GravityZone lo descubrió en la red, pero el agente no está instalado o dejó de reportar."
+        else:
+            estado = "desconocido"
+            nota = ("Fuera del dominio: GravityZone nunca lo ha visto." if e["fuentes"] == ["Red (DHCP)"]
+                    else "GravityZone no lo conoce: nunca se instaló el agente ni lo descubrió en la red.")
+        out.append({**e, "estado": estado, "nota": nota})
+    orden = {"desconocido": 0, "sin_agente": 1, "protegido": 2}
+    out.sort(key=lambda x: (orden[x["estado"]], 0 if x["tipo"] == "servidor" else 1, -x["ultimo"]))
+    sin = [x for x in out if x["estado"] != "protegido"]
+    return {"equipos": out, "dias": dias, "personales": personales, "leido": t,
+            "resumen": {"activos": len(out), "protegidos": len(out) - len(sin), "sin_bitdefender": len(sin),
+                        "servidores_sin": sum(1 for x in sin if x["tipo"] == "servidor"), "en_red_ahora": sum(1 for x in sin if "Red (DHCP)" in x["fuentes"]),
+                        "porcentaje": round(100 * (len(out) - len(sin)) / len(out)) if out else None}}
 
 # ---------------------------------------------------------------------- Entra ID (Graph)
 class Entra(Fuente):
@@ -1834,7 +1941,8 @@ def resumen_movil(srv):
         "kpi": {"inc24": {s: sum(1 for v in inc24 if v.get("v") == s) for s in (4, 3, 2, 1)},
                 "ejecutadas24": sum(1 for r in reg if r.get("estado") == "ejecutada" and (r.get("ts") or 0) >= hoy),
                 "propuestas": len(de.get("propuestas") or []), "eventos": (de.get("motor") or {}).get("eventos"),
-                "postura": sauron_salud.nota_postura(ad.get("hallazgos")), "anci_expuestas": sum(1 for a in anci if a["exposicion"] == "expuesto")},
+                "postura": sauron_salud.nota_postura(ad.get("hallazgos")), "anci_expuestas": sum(1 for a in anci if a["exposicion"] == "expuesto"),
+                "bitdefender": ((inv.get("bitdefender") or {}).get("cobertura") or {}).get("resumen")},
         "incidentes": incs, "propuestas": de.get("propuestas") or [],
         "acciones": [r for r in reg if r.get("estado") in ("ejecutada", "revertida", "fallida", "descartada")][:40],
         "agentes": de.get("agentes"), "avisos": de.get("avisos"), "limites": de.get("limites"),

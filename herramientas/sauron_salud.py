@@ -194,17 +194,25 @@ class Salud(threading.Thread):
             lineas.append(f"**ANCI:** {len(nuevas)} alerta(s) nueva(s) que nos afectan: " + "; ".join(f"{a['cod']} {a['titulo'][:60]}" for a in nuevas[:4]))
         if expuestas:
             lineas.append(f"Alertas de la ANCI con equipos todavía expuestos: {len(expuestas)} (versión instalada frente a la que corrige).")
+        cob = ((inv.get("bitdefender") or {}).get("cobertura") or {})
+        falta = [x for x in cob.get("equipos") or [] if x.get("estado") != "protegido"]
+        nuevos_sin = [x["nombre"] for x in falta if x["nombre"] not in set(base.get("sin_bd") or [])] if base.get("sin_bd") is not None else []
+        if falta:
+            srvs = [x["nombre"] for x in falta if x.get("tipo") == "servidor"]
+            lineas.append(f"**Bitdefender:** {len(falta)} computador(es) activo(s) sin protección" + (f", {len(srvs)} servidor(es): {', '.join(srvs[:5])}" if srvs else "")
+                          + (f". Nuevos desde ayer: {', '.join(nuevos_sin[:8])}" if nuevos_sin else "") + ". Detalle en Postura → Cobertura de Bitdefender.")
         lineas.append("Fuentes: todas operando." if not mal else f"⚠️ Fuentes con problemas: {', '.join(mal)}.")
         hechos = [("Incidentes (crít./altos/medios/bajos)", f"{por_sev[4]} / {por_sev[3]} / {por_sev[2]} / {por_sev[1]}"),
                   ("Acciones de defensa", f"{len(ejec)} ejecutadas · {len(prop)} propuestas · {len(fall)} fallidas"),
                   ("Avisos enviados", str(len(avisos))),
+                  ("Cobertura de Bitdefender", f"{(cob.get('resumen') or {}).get('porcentaje', '—')}% · {len(falta)} sin protección" if cob else "—"),
                   ("Postura del AD", f"{nota}/100" + (f" ({'+' if nota - base['nota'] >= 0 else ''}{nota - base['nota']} vs. ayer)" if base.get("nota") is not None else "")),
                   ("Eventos analizados", f"{eventos:,}".replace(",", ".") if eventos is not None else "—"),
                   ("Reglas Sigma activas", str(((self.srv.sigma.resumen() if getattr(self.srv, "sigma", None) else {}) or {}).get("activas", "—")))]
         ok = self.avisar(f"📋 SAURON · Resumen diario {time.strftime('%d-%m-%Y')}", lineas, 2 if not (por_sev[4] or fall) else 3, hechos)
         if ok or forzar:
             self.est["ultimo_resumen"] = hoy if not forzar else self.est["ultimo_resumen"]
-            self.est["base"] = {"seq": seq, "nota": nota, "t": ahora()}
+            self.est["base"] = {"seq": seq, "nota": nota, "t": ahora(), "sin_bd": [x["nombre"] for x in falta]}
         return ok
 
     # ------------------------------------------------------------------ ciclo
