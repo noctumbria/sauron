@@ -114,7 +114,7 @@ $ErrorActionPreference = 'SilentlyContinue'
 $k = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
 $os = Get-CimInstance Win32_OperatingSystem
 $boot = if ($os) { $os.LastBootUpTime } else { $e = Get-WinEvent -FilterHashtable @{LogName='System'; Id=12; ProviderName='Microsoft-Windows-Kernel-General'} -MaxEvents 1; if ($e) { $e.TimeCreated } }
-$hf = @(Get-HotFix | Where-Object { $_.InstalledOn } | Sort-Object InstalledOn -Descending | Select-Object -First 12 | ForEach-Object { "$($_.HotFixID)|$($_.InstalledOn.ToString('yyyy-MM-dd'))" })
+$hf = try { @(Get-HotFix -ErrorAction Stop | Where-Object { $_.InstalledOn } | Sort-Object InstalledOn -Descending | Select-Object -First 12 | ForEach-Object { "$($_.HotFixID)|$($_.InstalledOn.ToString('yyyy-MM-dd'))" }) } catch { @() }  # en los DC Get-HotFix corta el script con «Access denied»
 $pend = (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired') -or (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending')
 $sql = @(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\MSSQL*\Setup' | ForEach-Object { "$($_.Edition)|$($_.PatchLevel)|$($_.PSParentPath -replace '.*\\','')" })
 $net = (Get-Item "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\mscorlib.dll").VersionInfo.FileVersion
