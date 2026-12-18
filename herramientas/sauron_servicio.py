@@ -49,7 +49,7 @@ import sauron_exposicion
 import sauron_salud
 import sauron_auth  # noqa: E402  (inteligencia de IP, avisos, agentes de defensa y aprendizaje)
 
-VERSION = "1.10.4"
+VERSION = "1.10.5"
 CASA = os.path.join(os.path.expanduser("~"), ".sauron")
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ORIGENES_BASE = ["https://noctumbria.github.io", "null", "http://127.0.0.1", "http://localhost"]
@@ -1315,6 +1315,10 @@ def cobertura_bitdefender(srv, dias=45, ultimo_reporte=None):
             # (un notebook guardado no reporta, pero tampoco aparece en el AD, Entra ni la red: eso no es falla)
             vivo = ult and ult >= (e["ultimo"] or t) - 7 * 86400
             sin_nic = not (mac or e["ip"])  # sin MAC ni IP no hay con qué contrastar: vale el nombre
+            if not mismo and not sin_nic and any(not r["protegido"] for r in recs):
+                # nombre duplicado en GravityZone (uno protegido y otro sin agente) y ninguna tarjeta coincide: no se puede afirmar cuál es
+                out.append({**e, "estado": "verificar", "nota": f"GravityZone tiene {len(recs)} equipos con este nombre: uno protegido y otro sin agente, y ninguno coincide con la tarjeta de red de este. Revisar en GravityZone cuál es este equipo (suele ser el SIN agente: un PC reinstalado o renombrado)."})
+                continue
             if vivo:
                 estado = "protegido"
                 nota = next((r["politica"] for r in prot if r["politica"]), "") + ("" if mismo or sin_nic else " · conectado con otra tarjeta de red (dock o adaptador USB)")
