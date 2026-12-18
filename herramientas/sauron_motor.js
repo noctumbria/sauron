@@ -18,7 +18,7 @@ const log = (m) => process.stderr.write(`[${new Date().toISOString().slice(0, 19
 const est = { seq: 0, grupos: new Map(), ventanaH: 6 };
 
 async function pedir(ruta, opc = {}) {
-  const r = await fetch(URL_BASE + ruta, { ...opc, headers: { "X-Sauron-Token": TOKEN, "Content-Type": "application/json", ...(opc.headers || {}) } });
+  const r = await fetch(URL_BASE + ruta, { ...opc, headers: { "X-Sauron-Token": TOKEN, "Content-Type": "application/json", "Accept-Encoding": "identity", ...(opc.headers || {}) } }); // local: sin compresión
   if (!r.ok) throw new Error(`${ruta}: HTTP ${r.status}`);
   return r.json();
 }

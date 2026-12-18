@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'self' http://127.0.0.1:* http://localhost:*; font-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'self'; manifest-src 'self'; form-action 'none'; base-uri 'none'">
-<script>window.SAURON_EDICION = "oficial"; window.SAURON_VERSION = "1.11.1";</script>
+<script>window.SAURON_EDICION = "oficial"; window.SAURON_VERSION = "1.11.2";</script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SAURON OFICIAL · Centro de Operaciones de Seguridad</title>
 <meta name="description" content="SAURON convierte miles de líneas de registros (firewall, dominio, Microsoft 365, antivirus, Linux) en incidentes con su historia de ataque. Corre en el navegador, sin red.">
@@ -1634,12 +1634,23 @@ body.rol-lector #t-defensa button.pri, body.rol-lector #t-defensa .btn.pri, body
         const esRemoto = /VPN|SSH|Entra/.test(e.extra.canal || "") || e.extra.logonType === "10";
         return fuera && esRemoto;
       });
-      for (const r of rafagas(remoto, (e) => e.usuario, 6 * 3600e3)) {
+      // Orígenes de internet que el firewall deja entrar por una política propia (no la implícita 0) a SSH o RDP:
+      // los autorizó TI (integraciones de proveedores). Su acceso automatizado de noche no es un intruso.
+      const autorizadas = new Map();
+      for (const e of E) if (e.tipo === "trafico" && e.accion === "permitido" && e.srcip && !c.interno(e.srcip) && e.extra.politica && e.extra.politica !== "0" && /^(22|2222|3389)$/.test(String(e.dport))) autorizadas.set(e.srcip, e.extra.politica);
+      for (const r of rafagas(remoto, (e) => e.usuario + (autorizadas.has(e.srcip) ? "|aut" : ""), 6 * 3600e3)) {
         const e0 = r.ev[0];
+        const ips = uniq(r.ev.map((e) => e.srcip));
+        const aut = ips.length && ips.every((ip) => autorizadas.has(ip));
+        const conClave = r.ev.some((e) => e.extra.metodo === "password");
+        const priv = /^(root|administrador|administrator|admin)$/i.test(e0.usuario);
         out.push(det({
-          detector: this.id, eventos: r.ev, tactica: "TA0001", tecnica: "T1078", sev: 2,
-          titulo: `Acceso remoto fuera de horario: ${e0.usuario} (${V.fmtHora(e0.ts).slice(0, 5)})`,
-          resumen: `${r.ev.length} acceso(s) por ${uniq(r.ev.map(canalDe)).join(", ")} fuera del horario ${c.horaDesde}:00–${c.horaHasta}:00 desde ${uniq(r.ev.map((e) => e.srcip)).join(", ")}.`,
+          detector: this.id, eventos: r.ev, tactica: "TA0001", tecnica: "T1078", sev: aut ? 1 : 2,
+          titulo: aut ? `Acceso automatizado de integración externa autorizada: ${e0.usuario}` : `Acceso remoto fuera de horario: ${e0.usuario} (${V.fmtHora(e0.ts).slice(0, 5)})`,
+          resumen: aut
+            ? `${r.ev.length} acceso(s) por ${uniq(r.ev.map(canalDe)).join(", ")} desde ${ips.join(", ")}, IPs que el firewall permite por la política ${uniq(ips.map((ip) => autorizadas.get(ip))).join(", ")} (autorizadas por TI).` +
+              (priv && conClave ? ` Ojo: entra como ${e0.usuario} y con contraseña desde internet; conviene una cuenta sin privilegios con llave.` : conClave ? " Entra con contraseña desde internet; conviene usar llave." : "")
+            : `${r.ev.length} acceso(s) por ${uniq(r.ev.map(canalDe)).join(", ")} fuera del horario ${c.horaDesde}:00–${c.horaHasta}:00 desde ${ips.join(", ")}.`,
           entidades: [{ t: "usuario", v: e0.usuario, rol: "objetivo" }, ...uniq(r.ev.map((e) => e.srcip)).map((ip) => ({ t: "ip", v: ip, rol: "origen" })), ...uniq(r.ev.map((e) => e.host)).map((h) => ({ t: "host", v: h, rol: "objetivo" }))],
         }));
       }
@@ -2784,6 +2795,7 @@ body.rol-lector #t-defensa button.pri, body.rol-lector #t-defensa .btn.pri, body
   const PESO = { 1: 0.1, 2: 0.25, 3: 0.45, 4: 0.7 };
   const ETQ_TIPO = { ip: "IP", usuario: "Cuenta", host: "Equipo", dominio: "Dominio", hash: "Hash" };
 
+  const CUENTAS_GENERICAS = /^(root|administrador|administrator|admin|system|sistema|ubuntu|debian|www-data|nt authority\\system)$/i;
   function banda(score) {
     if (score >= 80) return { sev: 4, nombre: "Crítica" };
     if (score >= 55) return { sev: 3, nombre: "Alta" };
@@ -2829,6 +2841,9 @@ body.rol-lector #t-defensa button.pri, body.rol-lector #t-defensa .btn.pri, body
       for (const { k } of d._claves) {
         const valor = k.slice(k.indexOf(":") + 1);
         if (compartido.has(k) || c._noEnlazar.has(valor) || [...(etiquetas[k].alias)].some((a) => c._noEnlazar.has(a))) continue;
+        // Cuentas genéricas (root, Administrador…): las usan muchas personas y procesos a la vez; enlazar por ellas
+        // junta en un solo «incidente» todo lo que pasa en todos los servidores.
+        if (k.startsWith("usuario:") && CUENTAS_GENERICAS.test(valor)) continue;
         const u = ultimo[k];
         if (u && d.ts - u.fin <= ventana) unir(i, u.i);
         if (!u || d.tsFin >= u.fin) ultimo[k] = { i, fin: Math.max(d.tsFin, u ? u.fin : 0) };

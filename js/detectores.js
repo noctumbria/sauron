@@ -239,12 +239,23 @@
         const esRemoto = /VPN|SSH|Entra/.test(e.extra.canal || "") || e.extra.logonType === "10";
         return fuera && esRemoto;
       });
-      for (const r of rafagas(remoto, (e) => e.usuario, 6 * 3600e3)) {
+      // Orígenes de internet que el firewall deja entrar por una política propia (no la implícita 0) a SSH o RDP:
+      // los autorizó TI (integraciones de proveedores). Su acceso automatizado de noche no es un intruso.
+      const autorizadas = new Map();
+      for (const e of E) if (e.tipo === "trafico" && e.accion === "permitido" && e.srcip && !c.interno(e.srcip) && e.extra.politica && e.extra.politica !== "0" && /^(22|2222|3389)$/.test(String(e.dport))) autorizadas.set(e.srcip, e.extra.politica);
+      for (const r of rafagas(remoto, (e) => e.usuario + (autorizadas.has(e.srcip) ? "|aut" : ""), 6 * 3600e3)) {
         const e0 = r.ev[0];
+        const ips = uniq(r.ev.map((e) => e.srcip));
+        const aut = ips.length && ips.every((ip) => autorizadas.has(ip));
+        const conClave = r.ev.some((e) => e.extra.metodo === "password");
+        const priv = /^(root|administrador|administrator|admin)$/i.test(e0.usuario);
         out.push(det({
-          detector: this.id, eventos: r.ev, tactica: "TA0001", tecnica: "T1078", sev: 2,
-          titulo: `Acceso remoto fuera de horario: ${e0.usuario} (${V.fmtHora(e0.ts).slice(0, 5)})`,
-          resumen: `${r.ev.length} acceso(s) por ${uniq(r.ev.map(canalDe)).join(", ")} fuera del horario ${c.horaDesde}:00–${c.horaHasta}:00 desde ${uniq(r.ev.map((e) => e.srcip)).join(", ")}.`,
+          detector: this.id, eventos: r.ev, tactica: "TA0001", tecnica: "T1078", sev: aut ? 1 : 2,
+          titulo: aut ? `Acceso automatizado de integración externa autorizada: ${e0.usuario}` : `Acceso remoto fuera de horario: ${e0.usuario} (${V.fmtHora(e0.ts).slice(0, 5)})`,
+          resumen: aut
+            ? `${r.ev.length} acceso(s) por ${uniq(r.ev.map(canalDe)).join(", ")} desde ${ips.join(", ")}, IPs que el firewall permite por la política ${uniq(ips.map((ip) => autorizadas.get(ip))).join(", ")} (autorizadas por TI).` +
+              (priv && conClave ? ` Ojo: entra como ${e0.usuario} y con contraseña desde internet; conviene una cuenta sin privilegios con llave.` : conClave ? " Entra con contraseña desde internet; conviene usar llave." : "")
+            : `${r.ev.length} acceso(s) por ${uniq(r.ev.map(canalDe)).join(", ")} fuera del horario ${c.horaDesde}:00–${c.horaHasta}:00 desde ${ips.join(", ")}.`,
           entidades: [{ t: "usuario", v: e0.usuario, rol: "objetivo" }, ...uniq(r.ev.map((e) => e.srcip)).map((ip) => ({ t: "ip", v: ip, rol: "origen" })), ...uniq(r.ev.map((e) => e.host)).map((h) => ({ t: "host", v: h, rol: "objetivo" }))],
         }));
       }

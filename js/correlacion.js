@@ -6,6 +6,7 @@
   const PESO = { 1: 0.1, 2: 0.25, 3: 0.45, 4: 0.7 };
   const ETQ_TIPO = { ip: "IP", usuario: "Cuenta", host: "Equipo", dominio: "Dominio", hash: "Hash" };
 
+  const CUENTAS_GENERICAS = /^(root|administrador|administrator|admin|system|sistema|ubuntu|debian|www-data|nt authority\\system)$/i;
   function banda(score) {
     if (score >= 80) return { sev: 4, nombre: "Crítica" };
     if (score >= 55) return { sev: 3, nombre: "Alta" };
@@ -51,6 +52,9 @@
       for (const { k } of d._claves) {
         const valor = k.slice(k.indexOf(":") + 1);
         if (compartido.has(k) || c._noEnlazar.has(valor) || [...(etiquetas[k].alias)].some((a) => c._noEnlazar.has(a))) continue;
+        // Cuentas genéricas (root, Administrador…): las usan muchas personas y procesos a la vez; enlazar por ellas
+        // junta en un solo «incidente» todo lo que pasa en todos los servidores.
+        if (k.startsWith("usuario:") && CUENTAS_GENERICAS.test(valor)) continue;
         const u = ultimo[k];
         if (u && d.ts - u.fin <= ventana) unir(i, u.i);
         if (!u || d.tsFin >= u.fin) ultimo[k] = { i, fin: Math.max(d.tsFin, u ? u.fin : 0) };
