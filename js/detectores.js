@@ -39,7 +39,7 @@
     fbIntentos: 8, fbVentanaMin: 10, sprayUsuarios: 5, mfaFallas: 3, exitoTrasMin: 30,
     escaneoPuertos: 15, escaneoHosts: 20, lateralEquipos: 3, exfilMB: 200, beaconMin: 8,
     ventanaCorrelacionH: 6,
-    ioc: "", iocInfo: {}, reglas: "", confiables: "", cuentasTrampa: "", noEnlazar: "", dominiosPropios: "", dnsInternos: "", destinosConfiables: "",
+    ioc: "", iocInfo: {}, reglas: "", confiables: "", equiposAdmin: "", cuentasTrampa: "", noEnlazar: "", dominiosPropios: "", dnsInternos: "", destinosConfiables: "",
     vtActivo: false, vtPuente: "http://127.0.0.1:8765", vtTTLh: 24, vtMax: 60, vtUmbral: 3,
   };
 
@@ -50,6 +50,7 @@
     c._paisBase = new Set(lista(c.paisBase).map((x) => x.toLowerCase()));
     c._ioc = new Set(lista(c.ioc).map((x) => x.toLowerCase()));
     c._confiables = new Set(lista(c.confiables).map((x) => x.toLowerCase()));
+    c._admin = new Set(lista(c.equiposAdmin).map((x) => x.toLowerCase()));
     c._noEnlazar = new Set(lista(c.noEnlazar).map((x) => x.toLowerCase()));
     c._dominios = new Set(lista(c.dominiosPropios).map((x) => x.toLowerCase()));
     c._dnsInternos = new Set(lista(c.dnsInternos));
@@ -276,6 +277,8 @@
           else {
             const evE = r.ev.filter((e) => !c.interno(e.dstip) && !PUERTOS_COMUNES.has(String(e.dport)));
             if (uniq(evE.map((e) => e.dport)).length < c.escaneoPuertos) continue;
+            const udp = evE.filter((e) => e.extra.proto === "17").length / evE.length;
+            if (udp >= 0.8 && uniq(evE.map((e) => e.dstip)).length <= 5) continue; // llamadas de voz/video y juegos abren muchos puertos UDP a pocos servidores
             ev = evE; modo = "saliente";
           }
         }
@@ -308,6 +311,7 @@
       for (const e of E) {
         const fuera = hora(e.ts) < c.horaDesde || hora(e.ts) >= c.horaHasta;
         if (e.tipo === "cuenta-creada") {
+          if (/inventario/.test(e.fuente) && E.some((x) => x.tipo === "cuenta-creada" && x.usuario === e.usuario && !/inventario/.test(x.fuente))) continue;
           out.push(det({ detector: this.id, eventos: [e], tactica: "TA0003", tecnica: e.fuente === "Linux" ? "T1136.001" : "T1136.002", sev: fuera ? 3 : 2,
             titulo: `Cuenta creada: ${e.usuario}${e.actor ? ` (por ${e.actor})` : ""}`,
             resumen: `${e.host ? `En ${e.host}. ` : ""}${fuera ? "Fuera de horario. " : ""}Verifica que exista una solicitud de alta.`,
@@ -392,8 +396,10 @@
       }
       for (const r of rafagas(E.filter((e) => e.tipo === "politica-auditoria"), (e) => e.host, 3600e3)) {
         const muchos = r.ev.length >= 20;
-        out.push(det({ detector: this.id, eventos: r.ev, tactica: "TA0005", tecnica: "T1562.002", sev: muchos ? 2 : 3,
-          titulo: `${r.ev.length} cambio(s) en la política de auditoría de ${r.k}`,
+        const personas = uniq(r.ev.map((e) => e.actor)).filter((a) => a && a !== "-" && !/\$$/.test(a) && !/^(system|sistema|local service|network service)$/i.test(a));
+        const porGPO = !personas.length;
+        out.push(det({ detector: this.id, eventos: r.ev, tactica: "TA0005", tecnica: "T1562.002", sev: porGPO ? 1 : muchos ? 2 : 3,
+          titulo: porGPO ? `Política de auditoría actualizada en ${r.k} (aplicada por GPO)` : `${r.ev.length} cambio(s) en la política de auditoría de ${r.k}`,
           resumen: muchos ? "Cambios repetidos y automáticos: suele ser un conflicto entre GPO que reescriben la auditoría una y otra vez. Revisar las GPO aplicadas al DC." : `Cuenta: ${uniq(r.ev.map((e) => e.actor)).join(", ") || "s/i"}.`,
           entidades: [{ t: "host", v: r.k, rol: "objetivo" }, ...uniq(r.ev.map((e) => e.actor)).slice(0, 3).map((u) => ({ t: "usuario", v: u, rol: "origen" }))] }));
       }
@@ -414,6 +420,17 @@
         if (hosts.length < c.lateralEquipos) continue;
         const users = uniq(r.ev.map((e) => e.usuario));
         const canales = uniq(r.ev.map(canalDe));
+        const nombre = uniq(r.ev.map((e) => e.srcHost).filter(Boolean))[0] || "";
+        if (c._admin.has(r.k) || (nombre && c._admin.has(nombre.toLowerCase()))) {
+          // estación de administración de TI: es su trabajo; se registra, pero no encadena incidentes con todo lo que toca
+          out.push(det({
+            detector: this.id, eventos: r.ev, tactica: "TA0008", tecnica: "T1021", sev: 1,
+            titulo: `Administración remota desde estación de TI ${nombre || r.k}: ${hosts.length} equipos`,
+            resumen: `Inicios de sesión en ${lista(hosts)} con ${lista(users)} por ${canales.join(", ")} en ${fmtDur(r.ev[r.ev.length - 1].ts - r.ev[0].ts)}. Es una estación de administración registrada en Ajustes; si no reconoces esta actividad, quítala de esa lista.`,
+            entidades: [{ t: "ip", v: r.k, rol: "origen" }],
+          }));
+          continue;
+        }
         out.push(det({
           detector: this.id, eventos: r.ev, tactica: "TA0008", tecnica: "T1021", sev: users.length === 1 ? 3 : 2,
           titulo: `Movimiento lateral desde ${r.k}: ${hosts.length} equipos`,
@@ -430,6 +447,13 @@
   const RE_CAT_GRAVE = /malicious|malware|phishing|botnet|c&c|command and control|spyware|ransom/i;
   const RE_APP_IA = /openai|chatgpt|anthropic|claude|gemini|bard|copilot|deepseek|perplexity|mistral|poe\b/i;
   const RE_APP_GENERICA = /^(quic|ssl|https?|tls|unknown|unscanned|tcp|udp)/i;
+  const dominioBase = (d) => { const p = String(d || "").toLowerCase().split("."); return p.length > 2 && /^(com|co|net|org|gob|gov|edu|ac)$/.test(p[p.length - 2]) ? p.slice(-3).join(".") : p.slice(-2).join("."); };
+  // Rangos publicados de Microsoft 365 (Exchange, SharePoint/OneDrive, Teams y comunes): tráfico esperado de la empresa
+  const M365 = ["13.107.6.152/31", "13.107.18.10/31", "13.107.128.0/22", "13.107.136.0/22", "23.103.160.0/20", "40.96.0.0/13", "40.104.0.0/15",
+    "40.108.128.0/17", "52.96.0.0/14", "52.104.0.0/14", "52.108.0.0/14", "52.112.0.0/14", "52.122.0.0/15", "104.146.128.0/17", "131.253.33.215/32",
+    "132.245.0.0/16", "150.171.32.0/22", "150.171.40.0/22", "204.79.197.215/32"].map(V.parseCidr);
+  const esM365 = (ip) => enRedes(ip, M365);
+  const PUERTO_REMOTO = { 5938: "TeamViewer", 7070: "AnyDesk", 6568: "AnyDesk", 5900: "VNC", 5650: "RemotePC", 8040: "ScreenConnect", 21118: "RustDesk" };
   // servicios SaaS que sondean solos cada pocos minutos (correo, chat, sincronización, actualizaciones)
   const RE_APP_SAAS = /microsoft|office|outlook|teams|onedrive|sharepoint|skype|windows|azure|google|gmail|youtube|apple|icloud|whatsapp|facebook|meta\.|instagram|zoom|webex|slack|dropbox|spotify|openai|chatgpt|anthropic|claude|gemini|copilot|bitdefender|fortinet|forticlient|anydesk|teamviewer/i;
   const exfiltracion = {
@@ -456,7 +480,7 @@
         if (total < c.exfilMB * 1048576) continue;
         const [src, dst] = r.k.split(">");
         const apps = uniq(r.ev.map((e) => e.extra.app)).filter((a) => !RE_APP_GENERICA.test(a));
-        const app = apps[0] || "";
+        const app = apps[0] || (esM365(dst) ? "Microsoft 365 (OneDrive/SharePoint/Teams)" : "");
         const ia = RE_APP_IA.test(app);
         const grandes = r.ev.filter((e) => e.bytesOut > 1048576);
         const sev = ia ? 2 : app ? 1 : total >= 5 * 1073741824 ? 4 : total >= 1073741824 ? 3 : 2;
@@ -506,7 +530,17 @@
         if (regulares < 0.7) continue;
         const [src, resto] = k.split(">");
         const dst = resto.split(":")[0];
-        if (comun(dst) || l.some((e) => RE_APP_SAAS.test(e.extra.app || "") || RE_APP_SAAS.test(e.extra.servicio || ""))) continue;
+        const puerto = resto.split(":")[1];
+        if (puerto === "3389" || comun(dst) || esM365(dst) || l.some((e) => RE_APP_SAAS.test(e.extra.app || "") || RE_APP_SAAS.test(e.extra.servicio || ""))) continue;
+        if (PUERTO_REMOTO[puerto]) {
+          out.push(det({
+            detector: this.id, eventos: l, tactica: "TA0011", tecnica: "T1219", sev: 1,
+            titulo: `Acceso remoto activo (${PUERTO_REMOTO[puerto]}) desde ${src}`,
+            resumen: `${l.length} conexiones a ${resto} cada ~${Math.round(med / 1000)} s durante ${fmtDur(l[l.length - 1].ts - l[0].ts)}: es el «latido» de ${PUERTO_REMOTO[puerto]} esperando conexiones. Normal si es soporte autorizado; si nadie lo reconoce, alguien podría controlar ese equipo desde afuera.`,
+            entidades: [{ t: "ip", v: src, rol: "origen" }, { t: "ip", v: dst, rol: "objetivo" }],
+          }));
+          continue;
+        }
         out.push(det({
           detector: this.id, eventos: l, tactica: "TA0011", tecnica: "T1071.001", sev: regulares > 0.9 && l.length >= 20 ? 3 : 2,
           titulo: `Comunicación periódica (beaconing) de ${src} a ${dst} cada ~${Math.round(med / 1000)} s`,
@@ -516,16 +550,18 @@
       }
       // DNS / web hacia dominios maliciosos
       const malos = E.filter((e) => (e.tipo === "dns" || e.tipo === "web") && e.dominio && RE_CAT_MAL.test(e.detalle));
-      for (const r of rafagas(malos, (e) => (c._dnsInternos.has(e.srcip) ? "dns" : e.srcip) + ">" + e.dominio, 3600e3)) {
-        const e0 = r.ev[0];
+      const RELAY = /(^|\.)mask(-api|-h2|-t)?\.icloud\.com$|mask\.apple-dns\.net$/i;
+      const baseDe = (d) => (RELAY.test(d) ? "iCloud Private Relay" : dominioBase(d));
+      for (const r of rafagas(malos, (e) => (c._dnsInternos.has(e.srcip) ? "dns" : e.srcip) + ">" + baseDe(e.dominio) + (RE_CAT_GRAVE.test(e.detalle) ? "!" : ""), 3600e3)) {
+        const e0 = Object.assign(Object.create(r.ev[0]), { dominio: (() => { const subs = uniq(r.ev.map((e) => e.dominio)); const b = baseDe(r.ev[0].dominio); return subs.length > 1 ? `${b} (${subs.length} subdominios: ${subs.slice(0, 3).join(", ")}${subs.length > 3 ? "…" : ""})` : subs[0]; })() });
         const grave = RE_CAT_GRAVE.test(e0.detalle);
         const reenviada = c._dnsInternos.has(e0.srcip);
         out.push(det({
           detector: this.id, eventos: r.ev, tactica: grave ? "TA0011" : "TA0005", tecnica: grave ? "T1071.004" : "", sev: grave ? 3 : 1,
           titulo: grave ? `Consulta a dominio malicioso: ${e0.dominio}` : `Intento de evadir el filtro web: ${e0.dominio}`,
-          resumen: `${reenviada ? `Consulta reenviada por el DNS interno ${e0.srcip}: el equipo que la originó aparece en el registro de ese DNS` : `${e0.srcip} consultó`} ${e0.dominio} ${r.ev.length} vez/veces (categoría: ${e0.detalle}). ` +
+          resumen: `${reenviada ? `Consulta reenviada por el DNS interno ${e0.srcip}: el equipo que la originó aparece en el registro de ese DNS` : `${e0.srcip} consultó`} ${e0.dominio} ${r.ev.length} ${r.ev.length === 1 ? "vez" : "veces"} (categoría de FortiGuard: ${e0.detalle}). ` +
             (grave ? (e0.accion === "bloqueo" ? "El firewall lo bloqueó, pero el equipo que preguntó probablemente está infectado." : "No fue bloqueado.") : "Es un servicio de privacidad o túnel que salta el filtrado (por ejemplo, iCloud Private Relay); más política que amenaza."),
-          entidades: [reenviada ? null : { t: "ip", v: e0.srcip, rol: "origen" }, { t: "dominio", v: e0.dominio, rol: "objetivo" }],
+          entidades: [reenviada ? null : { t: "ip", v: e0.srcip, rol: "origen" }, { t: "dominio", v: baseDe(r.ev[0].dominio) === "iCloud Private Relay" ? "icloud.com" : baseDe(r.ev[0].dominio), rol: "objetivo" }],
         }));
       }
       return out;

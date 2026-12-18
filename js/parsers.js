@@ -51,7 +51,7 @@
           usuario: normUsuario(k.user || k.unauthuser || k.srcuser), srcHost: normHost(k.srcname),
           codigo: k.logid || "", nivel: NIVEL_TXT[k.level] || 0, detalle: k.logdesc || k.msg || "",
           extra: { dispositivo: k.devname || "", tipoFG: k.type, subtipo: k.subtype, accionFG: k.action || "", paisOrigen: k.srccountry || "",
-            paisDestino: k.dstcountry || "", servicio: k.service || "", politica: k.policyid || "" } });
+            paisDestino: k.dstcountry || "", servicio: k.service || "", politica: k.policyid || "", proto: k.proto || "" } });
         const tipo = k.type, sub = k.subtype, act = (k.action || "").toLowerCase();
         if (tipo === "traffic") {
           e.tipo = "trafico";

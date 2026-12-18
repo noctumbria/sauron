@@ -181,7 +181,7 @@
       iocInfo: ctxS.ioc_info || {},
       noEnlazar: juntar(cfgUsuario.noEnlazar, pistas.noEnlazar), dnsInternos: juntar(cfgUsuario.dnsInternos, pistas.dnsInternos),
       destinosConfiables: juntar(cfgUsuario.destinosConfiables, pistas.destinosConfiables),
-      cuentasTrampa: juntar(cfgUsuario.cuentasTrampa, pistas.cuentasTrampa),
+      cuentasTrampa: juntar(cfgUsuario.cuentasTrampa, pistas.cuentasTrampa), equiposAdmin: juntar(cfgUsuario.equiposAdmin, pistas.equiposAdmin),
       ioc: [ioc, ...(ctxS.ioc || [])].join("\n"), vtResultados: V.vt.resultados, vtVigilancia: V.vt.vigilancia,
       vtArchivos: est.archivos.filter((a) => a.lector === "archivo").map((a) => ({ nombre: a.nombre, sha256: a.sha256, ts: a.cargado })),
     }));
@@ -1682,6 +1682,7 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
       <div class="full"><label>Umbrales</label><div class="nums">${NUMS.map(([k, l]) => `<div><label style="font-size:11.5px">${l}</label><input type="number" id="aj-${k}" value="${esc(c[k])}"></div>`).join("")}</div></div>
       <div><label>Indicadores de compromiso (IP, dominio o hash; uno por línea)</label><textarea id="aj-ioc" placeholder="198.51.100.23&#10;dominio-malo.example">${esc(c.ioc)}</textarea></div>
       <div><label>Entidades confiables: no generan detecciones (p. ej. el escáner de vulnerabilidades)</label><textarea id="aj-confiables" placeholder="10.10.0.250">${esc(c.confiables)}</textarea>
+        <label style="margin-top:10px">Estaciones de administración de TI (IP o nombre): su trabajo remoto no se toma como movimiento lateral</label><textarea id="aj-equiposAdmin" style="min-height:50px" placeholder="10.10.0.222">${esc(c.equiposAdmin || "")}</textarea>
         <label style="margin-top:10px">No usar para enlazar incidentes (NAT, proxies, servidores DNS)</label><textarea id="aj-noEnlazar" style="min-height:60px">${esc(c.noEnlazar)}</textarea></div>
       <div><label>Servidores DNS internos (reenvían consultas de toda la red)</label><textarea id="aj-dnsInternos" style="min-height:60px">${esc(c.dnsInternos)}</textarea></div>
       <div><label>Destinos confiables (CIDR): no cuentan como salida de datos</label><textarea id="aj-destinosConfiables" style="min-height:60px" placeholder="198.41.192.0/20">${esc(c.destinosConfiables)}</textarea></div>
@@ -1702,7 +1703,7 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
     n.vtPuente = $("#aj-vtPuente").value.trim() || V.CFG_BASE.vtPuente;
     VTNUMS.forEach(([k]) => (n[k] = Number($("#aj-" + k).value) || V.CFG_BASE[k]));
     if (!/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(n.vtPuente)) { $("#errAjustes").textContent = "El puente debe estar en este equipo: http://127.0.0.1:puerto"; return; }
-    ["redes", "paisBase", "dominiosPropios", "ioc", "confiables", "noEnlazar", "dnsInternos", "destinosConfiables", "reglas"].forEach((k) => (n[k] = $("#aj-" + k).value));
+    ["redes", "paisBase", "dominiosPropios", "ioc", "confiables", "equiposAdmin", "noEnlazar", "dnsInternos", "destinosConfiables", "reglas"].forEach((k) => (n[k] = $("#aj-" + k).value));
     NUMS.forEach(([k]) => (n[k] = Number($("#aj-" + k).value) || V.CFG_BASE[k]));
     const { errores } = V.compilarReglas(n.reglas);
     if (errores.length) { $("#errAjustes").textContent = errores.join(" · "); return; }
