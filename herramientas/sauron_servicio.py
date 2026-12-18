@@ -49,7 +49,7 @@ import sauron_exposicion
 import sauron_salud
 import sauron_auth  # noqa: E402  (inteligencia de IP, avisos, agentes de defensa y aprendizaje)
 
-VERSION = "1.10.2"
+VERSION = "1.10.3"
 CASA = os.path.join(os.path.expanduser("~"), ".sauron")
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ORIGENES_BASE = ["https://noctumbria.github.io", "null", "http://127.0.0.1", "http://localhost"]
@@ -1108,12 +1108,12 @@ class Bitdefender(Fuente):
         return gz_rpc(self.url, self.clave, api, metodo, params)
 
     def ultimo_reporte(self, eid):
-        """Último contacto del agente con GravityZone (epoch). Caché de 12 h; a lo más 40 consultas por ciclo."""
+        """Último contacto del agente con GravityZone (epoch). Caché de 12 h; a lo más 120 consultas por ciclo."""
         cache = self.srv.fichas.setdefault("bd_reporte", {})
         c = cache.get(eid)
         if c and ahora() - c[0] < 12 * 3600:
             return c[1]
-        if getattr(self, "_consultas", 0) >= 40:
+        if getattr(self, "_consultas", 0) >= 120:
             return c[1] if c else None
         self._consultas = getattr(self, "_consultas", 0) + 1
         d = self.rpc("network", "getManagedEndpointDetails", {"endpointId": eid}) or {}
@@ -1311,14 +1311,18 @@ def cobertura_bitdefender(srv, dias=45, ultimo_reporte=None):
             prot = [r for r in (mismo or recs) if r["protegido"]] or [r for r in recs if r["protegido"]]
             vistos = [v for v in (reporte(r) for r in prot) if v]
             ult = max(vistos) if vistos else None
-            if ult and ult >= t - 7 * 86400:
+            # el agente falla si el equipo SIGUIÓ en uso más de 7 días después de su último reporte
+            # (un notebook guardado no reporta, pero tampoco aparece en el AD, Entra ni la red: eso no es falla)
+            vivo = ult and ult >= (e["ultimo"] or t) - 7 * 86400
+            sin_nic = not (mac or e["ip"])  # sin MAC ni IP no hay con qué contrastar: vale el nombre
+            if vivo:
                 estado = "protegido"
-                nota = next((r["politica"] for r in prot if r["politica"]), "") + ("" if mismo else " · conectado con otra tarjeta de red (dock o adaptador USB)")
+                nota = next((r["politica"] for r in prot if r["politica"]), "") + ("" if mismo or sin_nic else " · conectado con otra tarjeta de red (dock o adaptador USB)")
             elif ult:
-                estado = "sin_agente" if mismo else "desconocido"
-                nota = (f"El agente no reporta a GravityZone desde el {fecha(ult)}: desinstalado, dañado o el equipo fue reinstalado." if mismo else
-                        f"El único registro protegido con este nombre no reporta desde el {fecha(ult)}: es un equipo antiguo o reinstalado; este no tiene el agente.")
-            elif mismo:
+                estado = "sin_agente" if (mismo or sin_nic) else "desconocido"
+                nota = (f"El agente dejó de reportar a GravityZone el {fecha(ult)}, pero el equipo se siguió usando: desinstalado, dañado o reinstalado." if (mismo or sin_nic) else
+                        f"El único registro protegido con este nombre dejó de reportar el {fecha(ult)}: es un equipo antiguo o reinstalado; este no tiene el agente.")
+            elif mismo or sin_nic:
                 estado, nota = "protegido", next((r["politica"] for r in prot if r["politica"]), "")
             else:
                 estado, nota = "verificar", "GravityZone tiene un equipo protegido con este nombre, pero con otra tarjeta de red: confirmar que sea el mismo (dock o adaptador USB) y no un duplicado."
