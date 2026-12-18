@@ -312,6 +312,15 @@
             titulo: `Cuenta creada: ${e.usuario}${e.actor ? ` (por ${e.actor})` : ""}`,
             resumen: `${e.host ? `En ${e.host}. ` : ""}${fuera ? "Fuera de horario. " : ""}Verifica que exista una solicitud de alta.`,
             entidades: [{ t: "usuario", v: e.usuario, rol: "objetivo" }, { t: "usuario", v: e.actor, rol: "origen" }, { t: "host", v: e.host, rol: "rel" }] }));
+        } else if (e.tipo === "cuenta-borrada") {
+          // crear y borrar una cuenta en la misma ventana es borrar el rastro: se sube la severidad
+          const creada = E.find(x => x.tipo === "cuenta-creada" && x.usuario === e.usuario && x.ts <= e.ts);
+          const priv = E.some(x => x.tipo === "grupo-alta" && x.usuario === e.usuario && RE_GRUPO_PRIV.test(x.extra.grupo || ""));
+          out.push(det({ detector: this.id, eventos: creada ? [creada, e] : [e], tactica: creada ? "TA0005" : "TA0040", tecnica: creada ? "T1070" : "T1531",
+            sev: creada && priv ? 4 : creada ? 3 : fuera ? 2 : 1,
+            titulo: `Cuenta eliminada: ${e.usuario}${e.actor ? ` (por ${e.actor})` : ""}`,
+            resumen: `${e.host ? `En ${e.host}. ` : ""}${creada ? `Se había creado ${priv ? "y metido en un grupo privilegiado " : ""}poco antes: posible cuenta temporal para un ataque. ` : ""}${fuera ? "Fuera de horario. " : ""}Verifica que exista una solicitud de baja.`,
+            entidades: [{ t: "usuario", v: e.usuario, rol: "objetivo" }, { t: "usuario", v: e.actor, rol: "origen" }, { t: "host", v: e.host, rol: "rel" }] }));
         } else if (e.tipo === "cuenta-habilitada") {
           out.push(det({ detector: this.id, eventos: [e], tactica: "TA0003", tecnica: "T1098", sev: 2, titulo: `Cuenta rehabilitada: ${e.usuario}`,
             resumen: `${e.detalle}. Verifica que haya una solicitud que lo respalde.`, entidades: [{ t: "usuario", v: e.usuario, rol: "objetivo" }, { t: "host", v: e.host, rol: "rel" }] }));

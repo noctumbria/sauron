@@ -275,8 +275,12 @@ class Exposicion(threading.Thread):
         if not dc.get("usuario"):
             return
         u, p = self.srv.secretos.obtener(dc["usuario"]), self.srv.secretos.obtener(dc["clave"])
+        # equipos apagados por diseño (config «exposicion.apagados»): no se leen ni se listan como «sin dato»
+        apagados = {x.upper() for x in ((self.srv.cfg.get("exposicion") or {}).get("apagados") or [])}
+        for n in [n for n in self.est["windows"] if n.upper() in apagados]:
+            self.est["windows"].pop(n, None)
         servidores = [e for e in eq if "server" in (e.get("so") or "").lower() and not (int(e.get("uac") or 0) & 2)
-                      and ahora() - float(e.get("ultimo") or 0) < 30 * 86400]
+                      and ahora() - float(e.get("ultimo") or 0) < 30 * 86400 and e["nombre"].upper() not in apagados]
         for e in servidores:
             n = e["nombre"]
             if ahora() - self.est["rechazos"].get(n, 0) < 86400:

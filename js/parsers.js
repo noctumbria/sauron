@@ -103,6 +103,7 @@
     4672: ["privilegios", "info"], 4768: ["kerberos", "info"], 4771: ["auth", "falla"], 4776: ["ntlm", "info"],
     4769: ["kerberos", "info"], 4688: ["proceso", "info"], 4104: ["powershell", "info"], 5136: ["ad-cambio", "info"],
     4662: ["ad-acceso", "info"], 4738: ["cuenta-mod", "info"], 4699: ["tarea", "info"], 4702: ["tarea", "info"],
+    4726: ["cuenta-borrada", "info"], 4729: ["grupo-baja", "info"], 4733: ["grupo-baja", "info"], 4757: ["grupo-baja", "info"],
   };
   function winEvento(o, archivo, linea) {
     const id = Number(campo(o, "Id", "EventId", "EventID", "Event ID", "Id. del evento"));

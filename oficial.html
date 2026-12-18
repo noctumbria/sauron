@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'self' http://127.0.0.1:* http://localhost:*; font-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'self'; manifest-src 'self'; form-action 'none'; base-uri 'none'">
-<script>window.SAURON_EDICION = "oficial"; window.SAURON_VERSION = "1.8.4";</script>
+<script>window.SAURON_EDICION = "oficial"; window.SAURON_VERSION = "1.8.5";</script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SAURON OFICIAL · Centro de Operaciones de Seguridad</title>
 <meta name="description" content="SAURON convierte miles de líneas de registros (firewall, dominio, Microsoft 365, antivirus, Linux) en incidentes con su historia de ataque. Corre en el navegador, sin red.">
@@ -1000,6 +1000,7 @@ body.rol-lector #t-defensa button.pri, body.rol-lector #t-defensa .btn.pri, body
     4672: ["privilegios", "info"], 4768: ["kerberos", "info"], 4771: ["auth", "falla"], 4776: ["ntlm", "info"],
     4769: ["kerberos", "info"], 4688: ["proceso", "info"], 4104: ["powershell", "info"], 5136: ["ad-cambio", "info"],
     4662: ["ad-acceso", "info"], 4738: ["cuenta-mod", "info"], 4699: ["tarea", "info"], 4702: ["tarea", "info"],
+    4726: ["cuenta-borrada", "info"], 4729: ["grupo-baja", "info"], 4733: ["grupo-baja", "info"], 4757: ["grupo-baja", "info"],
   };
   function winEvento(o, archivo, linea) {
     const id = Number(campo(o, "Id", "EventId", "EventID", "Event ID", "Id. del evento"));
@@ -1657,6 +1658,15 @@ body.rol-lector #t-defensa button.pri, body.rol-lector #t-defensa .btn.pri, body
           out.push(det({ detector: this.id, eventos: [e], tactica: "TA0003", tecnica: e.fuente === "Linux" ? "T1136.001" : "T1136.002", sev: fuera ? 3 : 2,
             titulo: `Cuenta creada: ${e.usuario}${e.actor ? ` (por ${e.actor})` : ""}`,
             resumen: `${e.host ? `En ${e.host}. ` : ""}${fuera ? "Fuera de horario. " : ""}Verifica que exista una solicitud de alta.`,
+            entidades: [{ t: "usuario", v: e.usuario, rol: "objetivo" }, { t: "usuario", v: e.actor, rol: "origen" }, { t: "host", v: e.host, rol: "rel" }] }));
+        } else if (e.tipo === "cuenta-borrada") {
+          // crear y borrar una cuenta en la misma ventana es borrar el rastro: se sube la severidad
+          const creada = E.find(x => x.tipo === "cuenta-creada" && x.usuario === e.usuario && x.ts <= e.ts);
+          const priv = E.some(x => x.tipo === "grupo-alta" && x.usuario === e.usuario && RE_GRUPO_PRIV.test(x.extra.grupo || ""));
+          out.push(det({ detector: this.id, eventos: creada ? [creada, e] : [e], tactica: creada ? "TA0005" : "TA0040", tecnica: creada ? "T1070" : "T1531",
+            sev: creada && priv ? 4 : creada ? 3 : fuera ? 2 : 1,
+            titulo: `Cuenta eliminada: ${e.usuario}${e.actor ? ` (por ${e.actor})` : ""}`,
+            resumen: `${e.host ? `En ${e.host}. ` : ""}${creada ? `Se había creado ${priv ? "y metido en un grupo privilegiado " : ""}poco antes: posible cuenta temporal para un ataque. ` : ""}${fuera ? "Fuera de horario. " : ""}Verifica que exista una solicitud de baja.`,
             entidades: [{ t: "usuario", v: e.usuario, rol: "objetivo" }, { t: "usuario", v: e.actor, rol: "origen" }, { t: "host", v: e.host, rol: "rel" }] }));
         } else if (e.tipo === "cuenta-habilitada") {
           out.push(det({ detector: this.id, eventos: [e], tactica: "TA0003", tecnica: "T1098", sev: 2, titulo: `Cuenta rehabilitada: ${e.usuario}`,
