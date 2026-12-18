@@ -49,7 +49,7 @@ import sauron_exposicion
 import sauron_salud
 import sauron_auth  # noqa: E402  (inteligencia de IP, avisos, agentes de defensa y aprendizaje)
 
-VERSION = "1.10.0"
+VERSION = "1.10.1"
 CASA = os.path.join(os.path.expanduser("~"), ".sauron")
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ORIGENES_BASE = ["https://noctumbria.github.io", "null", "http://127.0.0.1", "http://localhost"]
@@ -1210,16 +1210,17 @@ def cobertura_bitdefender(srv, dias=45):
         return None
     t = ahora()
     lim = t - dias * 86400
-    gz, gz_mac = {}, {}
+    # GravityZone por nombre exacto, por nombre «alfanumérico» (DIEGO_NT = DIEGO-NT) y por MAC
+    gz, gz_alnum, gz_mac = {}, {}, {}
     for b in bd:
+        rec = {"protegido": bool(b.get("protegido")), "macs": {_mac_norm(m) for m in b.get("macs") or [] if _mac_norm(m)},
+               "ip": b.get("ip") or "", "politica": b.get("politica") or ""}
         for n in {_nombre_corto(b.get("nombre")), _nombre_corto(b.get("fqdn"))} - {""}:
-            g = gz.setdefault(n, {"protegido": False, "registros": 0, "politica": ""})
-            g["protegido"] = g["protegido"] or b.get("protegido")
-            g["registros"] += 1
-            g["politica"] = g["politica"] or b.get("politica") or ""
-        for m in b.get("macs") or []:
-            if _mac_norm(m):
-                gz_mac[_mac_norm(m)] = gz_mac.get(_mac_norm(m)) or bool(b.get("protegido"))
+            gz.setdefault(n, []).append(rec)
+            gz_alnum.setdefault(re.sub(r"[^A-Z0-9]", "", n), []).append(rec)
+        for m in rec["macs"]:
+            gz_mac[m] = gz_mac.get(m) or rec["protegido"]
+    apagados = {x.upper() for x in ((srv.cfg.get("exposicion") or {}).get("apagados") or [])}
     eqs = {}
 
     def reg(nombre, fuente, ultimo=0, **kw):
@@ -1237,7 +1238,8 @@ def cobertura_bitdefender(srv, dias=45):
 
     for q in (srv.fichas.get("ad") or {}).get("equipos") or []:
         so = q.get("so") or ""
-        if int(q.get("uac") or 0) & 2 or (so and not re.search(r"windows|mac", so, re.I)):
+        # sin sistema declarado en el AD = NAS, almacenamiento o Linux unido al dominio: no lleva el agente de Windows
+        if int(q.get("uac") or 0) & 2 or not re.search(r"windows|mac", so, re.I) or _nombre_corto(q.get("nombre")) in apagados:
             continue
         u = float(q.get("ultimo") or 0)
         if u >= lim:
@@ -1259,12 +1261,19 @@ def cobertura_bitdefender(srv, dias=45):
             reg(n, "Red (DHCP)", t, ip=ip, mac=d.get("mac") or "")
     out = []
     for e in eqs.values():
-        g = gz.get(e["nombre"])
-        por_mac = gz_mac.get(_mac_norm(e["mac"])) if e["mac"] else None
-        if (g and g["protegido"]) or por_mac:
-            estado, nota = "protegido", (g or {}).get("politica") or ""
-        elif g or por_mac is False:
-            estado, nota = "sin_agente", "GravityZone lo descubrió en la red, pero el agente no está instalado o dejó de reportar."
+        mac = _mac_norm(e["mac"])
+        recs = gz.get(e["nombre"]) or [r for r in gz_alnum.get(re.sub(r"[^A-Z0-9]", "", e["nombre"]), [])
+                                       if (mac and mac in r["macs"]) or (e["ip"] and e["ip"] == r["ip"]) or not (mac or e["ip"])]
+        if mac and mac in gz_mac:  # la tarjeta de red es la misma que conoce GravityZone: es este equipo
+            estado = "protegido" if gz_mac[mac] else "sin_agente"
+            nota = "" if gz_mac[mac] else "GravityZone lo descubrió en la red, pero el agente no está instalado o dejó de reportar."
+        elif recs and mac and all(r["macs"] and mac not in r["macs"] for r in recs):
+            estado = "desconocido"
+            nota = "GravityZone tiene OTRO equipo con este mismo nombre (MAC distinta); este no tiene el agente. Revisar si hay un nombre duplicado o un equipo reinstalado."
+        elif recs:
+            ok = any(r["protegido"] for r in recs)
+            estado = "protegido" if ok else "sin_agente"
+            nota = next((r["politica"] for r in recs if r["politica"]), "") if ok else "GravityZone lo descubrió en la red, pero el agente no está instalado o dejó de reportar."
         else:
             estado = "desconocido"
             nota = ("Fuera del dominio: GravityZone nunca lo ha visto." if e["fuentes"] == ["Red (DHCP)"]
