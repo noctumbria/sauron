@@ -116,6 +116,7 @@ class AD:
                              "uac": int(_uno(r, "userAccountControl") or 0), "ultimo": _filetime(_uno(r, "lastLogonTimestamp")),
                              "clave": _filetime(_uno(r, "pwdLastSet")), "creado": _gen(_uno(r, "whenCreated")),
                              "admincount": int(_uno(r, "adminCount") or 0), "spn": len(spn) if isinstance(spn, list) else 1,
+                             "spns": [str(x) for x in (spn if isinstance(spn, list) else [spn])][:20] if spn else [],
                              "bloqueo": _filetime(_uno(r, "lockoutTime")), "rid": int(sid.split("-")[-1]) if sid else 0})
         equipos = []
         attrs_e = ["name", "operatingSystem", "operatingSystemVersion", "lastLogonTimestamp", "userAccountControl", "whenCreated",

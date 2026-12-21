@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'self' http://127.0.0.1:* http://localhost:*; font-src data:; media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'self'; manifest-src 'self'; form-action 'none'; base-uri 'none'">
-<script>window.SAURON_EDICION = "beta"; window.SAURON_VERSION = "1.14.1";</script>
+<script>window.SAURON_EDICION = "beta"; window.SAURON_VERSION = "1.15.0";</script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SAURON BETA · Demostración con datos ficticios</title>
 <meta name="description" content="SAURON convierte miles de líneas de registros (firewall, dominio, Microsoft 365, antivirus, Linux) en incidentes con su historia de ataque. Corre en el navegador, sin red.">
@@ -6173,6 +6173,53 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
     const peso = { 4: 0.10, 3: 0.06, 2: 0.03, 1: 0.01 };
     return Math.round(100 * hall.reduce((a, h) => a * (1 - (peso[h.sev] || 0)), 1));
   }
+  // ------------------------------------------------------------------ plan de mejora de la postura
+  const simPostura = new Set();
+  const PLAN = [ // [patrón del título, quién lo resuelve, esfuerzo]
+    [/deshabilitadas siguen|marca de administrador residual|sin uso hace|sin iniciar sesión|nunca han iniciado|sin conectarse/i, "TI (AD)", "Rápido"],
+    [/administradores globales|invitados/i, "Admin. global de Entra", "Rápido"],
+    [/acceso delegado/i, "Admin. global de Entra", "Medio"],
+    [/SPN|kerberoasting|krbtgt|cuentas de equipo en Admins|cuentas habilitadas en Admins|misma contraseña|largo mínimo|nunca vence|no bloquea|preautenticación|PASSWD_NOTREQD/i, "TI (AD)", "Ventana coordinada"],
+    [/permisos de aplicación|credencial/i, "TI + dueño de cada integración", "Ventana coordinada"],
+    [/Windows (10|7|8|Server)/i, "TI (renovación)", "Proyecto"],
+    [/Bitdefender|sin agente/i, "TI (despliegue)", "Medio"],
+  ];
+  const planDe = (h) => (PLAN.find(([re]) => re.test(h.titulo)) || [null, "TI", "Medio"]).slice(1);
+  const claveH = (h) => `${h.origen}|${h.titulo.replace(/^\d+\s*/, "")}`;
+  function graficoPostura(hist) {
+    if (hist.length < 2) return "";
+    const W = 320, Hh = 70, xs = (i) => 8 + (i * (W - 40)) / (hist.length - 1), ys = (v) => 6 + (Hh - 18) * (1 - v / 100);
+    const pts = hist.map((x, i) => `${xs(i).toFixed(1)},${ys(x[1]).toFixed(1)}`).join(" ");
+    const u = hist[hist.length - 1];
+    return `<svg viewBox="0 0 ${W} ${Hh}" width="${W}" height="${Hh}" role="img" aria-label="Evolución de la postura: de ${hist[0][1]} a ${u[1]}">
+      <line x1="8" x2="${W - 32}" y1="${ys(50)}" y2="${ys(50)}" stroke="#3a1c21" stroke-dasharray="3 3"/><polyline points="${pts}" fill="none" stroke="#f2777f" stroke-width="2"/>
+      <circle cx="${xs(hist.length - 1)}" cy="${ys(u[1])}" r="4" fill="#f2777f" stroke="#160d0f" stroke-width="2"/>
+      <text x="${xs(hist.length - 1) + 8}" y="${ys(u[1]) + 4}" font-size="12" fill="#f3eaea" font-family="IBM Plex Mono, monospace">${u[1]}</text>
+      <text x="8" y="${Hh - 2}" font-size="10" fill="#a98d91" font-family="IBM Plex Mono, monospace">${esc(hist[0][0].slice(5))}</text></svg>`;
+  }
+  function panelPlan(hall, nota, inv) {
+    const filas = hall.map((h) => ({ h, sube: notaPostura(hall.filter((x) => x !== h)) - nota, plan: planDe(h), k: claveH(h) }))
+      .filter((f) => f.sube > 0 || f.h.sev >= 2).sort((a, b) => b.sube - a.sube || b.h.sev - a.h.sev);
+    const marcados = hall.filter((h) => simPostura.has(claveH(h)));
+    const proy = notaPostura(hall.filter((h) => !simPostura.has(claveH(h))));
+    const rapidos = filas.filter((f) => f.plan[1] === "Rápido");
+    const notaRapidos = notaPostura(hall.filter((h) => !rapidos.some((f) => f.h === h)));
+    const graf = graficoPostura(((inv.postura || {}).hist || []).slice(-60));
+    const cifra = (v, l, color) => `<div><div class="muted" style="font-size:12px">${l}</div><div style="font:400 46px/1 var(--digitos);color:${color}">${v}</div></div>`;
+    return `<div class="panel" style="margin-top:16px"><h3>Plan de mejora</h3>
+      <div style="display:flex;flex-wrap:wrap;gap:18px 36px;align-items:center;padding:4px 16px 12px">
+        ${cifra(nota, "Nota actual", "#f3eaea")}${cifra(notaRapidos, `Solo con los rápidos (${rapidos.length})`, "#e8a06b")}${cifra(proy, `Con lo marcado abajo (${marcados.length})`, "#8cc7a8")}
+        <div style="flex:1"></div>
+        <div>${graf ? `<div class="muted" style="font-size:12px">Evolución diaria</div>${graf}` : `<div class="muted" style="font-size:12px">La evolución diaria se empieza a dibujar mañana.</div>`}</div>
+      </div>
+      <table class="t"><thead><tr><th style="width:58px">Simular</th><th style="width:60px">Sube</th><th>Hallazgo</th><th>Quién</th><th>Esfuerzo</th></tr></thead><tbody>
+      ${filas.map((f) => `<tr><td><input type="checkbox" data-sim="${esc(f.k)}" ${simPostura.has(f.k) ? "checked" : ""} aria-label="Simular que se corrige: ${esc(f.h.titulo)}"></td>
+        <td style="font:400 22px/1 var(--digitos);color:${f.sube >= 3 ? "#ff6b75" : f.sube >= 2 ? "#e8a06b" : "#c9adb0"}">+${f.sube}</td>
+        <td><span class="chip s${f.h.sev}">${V.SEV[f.h.sev]}</span> ${esc(f.h.titulo)}<div class="muted" style="font-size:12px">${esc(f.h.accion)}</div></td>
+        <td style="font-size:12.5px">${esc(f.plan[0])}</td><td style="font-size:12.5px">${esc(f.plan[1])}</td></tr>`).join("")}
+      </tbody></table>
+      <div class="muted" style="font-size:12px;padding:8px 16px 14px">Cada hallazgo resta un porcentaje de lo que queda según su gravedad, así que el orden en que se corrijan no cambia la nota final. Las marcas de «Simular» no cambian nada real.</div></div>`;
+  }
   // ================================================================== cobertura de Bitdefender (Postura)
   const cobUI = { filtro: "faltan", q: "" };
   const COB_ETQ = { desconocido: ["Sin Bitdefender", "s4"], sin_agente: ["Agente ausente o sin reportar", "s3"], verificar: ["Por verificar", "s2"], protegido: ["Protegido", "s1"] };
@@ -6257,11 +6304,12 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
         ${rb.cobertura ? kpi(`${rb.cobertura.protegidos}<span class="kpi-s"> / ${rb.cobertura.activos}</span>`, `computadores activos con Bitdefender${rb.cobertura.sin_bitdefender ? ` · <b style="color:var(--s4)">${rb.cobertura.sin_bitdefender} sin protección</b>` : ""}`, rb.cobertura.sin_bitdefender ? "alerta" : "")
           : kpi(`${rb.protegidos ?? "—"}<span class="kpi-s"> / ${rb.equipos ?? "—"}</span>`, `equipos protegidos por Bitdefender${rb.sin_agente ? ` · ${rb.sin_agente} sin agente` : ""}`)}
       </div>
+      ${panelPlan(hall, nota, inv)}
       ${panelCobertura(bd)}
       <div class="panel" style="margin-top:16px"><h3>Hallazgos priorizados</h3>
         ${hall.map((h) => `<div class="hallazgo s${h.sev}"><div class="h-cab"><span class="chip s${h.sev}">${V.SEV[h.sev]}</span><span class="chip">${esc(h.origen)}</span><b>${esc(h.titulo)}</b></div>
           <div class="h-det">${esc(h.detalle)}</div><div class="h-acc"><b>Qué hacer:</b> ${esc(h.accion)}</div>
-          ${h.objetos && h.objetos.length ? `<details><summary>Ver ${h.n} afectado(s)</summary><div class="objs">${h.objetos.map((o) => { const t0 = String(o).split(" ")[0]; const t = h.tipo === "equipos" ? "host" : h.tipo === "cuentas" || t0.includes("@") ? "usuario" : null; return t ? `<span class="fg-link" ${fgAttr(t, t0.toLowerCase())}>${esc(o)}</span>` : `<span>${esc(o)}</span>`; }).join("")}${h.n > h.objetos.length ? `<span class="dim">… y ${h.n - h.objetos.length} más</span>` : ""}</div></details>` : ""}</div>`).join("")}
+          ${h.objetos && h.objetos.length ? `<details><summary>Ver ${h.n} afectado(s)</summary><div class="objs">${h.objetos.map((o) => { const t0 = String(o).split(" ")[0].replace(/:$/, ""); const t = h.tipo === "equipos" ? "host" : h.tipo === "cuentas" || t0.includes("@") ? "usuario" : null; return t ? `<span class="fg-link" ${fgAttr(t, t0.toLowerCase())}>${esc(o)}</span>` : `<span>${esc(o)}</span>`; }).join("")}${h.n > h.objetos.length ? `<span class="dim">… y ${h.n - h.objetos.length} más</span>` : ""}</div></details>` : ""}</div>`).join("")}
       </div>
       <div class="dos" style="margin-top:16px">
         <div class="panel"><h3>Grupos privilegiados del AD</h3><table class="t"><thead><tr><th>Grupo</th><th>Miembros</th><th></th></tr></thead><tbody>
@@ -6272,6 +6320,7 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
       <div class="panel" style="margin-top:16px"><h3>Sistemas operativos con Bitdefender</h3><div class="ents">${(rb.sistemas || []).map(([so, n]) => `<span class="chip">${esc(so)} · <b>${n}</b></span>`).join("")}</div>
         <div class="muted" style="padding:0 16px 14px;font-size:12.5px">Política de contraseñas del dominio: largo mínimo ${ra.politica ? ra.politica.largo_min : "—"}, bloqueo tras ${ra.politica ? ra.politica.umbral_bloqueo : "—"} intentos, historial de ${ra.politica ? ra.politica.historial : "—"}, vigencia ${ra.politica ? ra.politica.vigencia_dias : "—"} días.</div></div>`;
     enlazarCobertura(bd);
+    $$("[data-sim]", s).forEach((c) => (c.onchange = () => { if (c.checked) simPostura.add(c.dataset.sim); else simPostura.delete(c.dataset.sim); renderPostura(); }));
   }
 
   // ================================================================== presentación guiada

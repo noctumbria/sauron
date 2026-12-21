@@ -268,9 +268,23 @@ class Salud(threading.Thread):
         return ok
 
     # ------------------------------------------------------------------ ciclo
+    def historial_postura(self):
+        """Una foto por día de la postura total (AD + Entra ID + Bitdefender): la consola muestra su evolución."""
+        inv = self.srv.inventario
+        if not inv.get("ad"):
+            return
+        ad = (inv.get("ad") or {}).get("hallazgos") or []
+        hall = ad + ((inv.get("entra") or {}).get("hallazgos") or []) + ((inv.get("bitdefender") or {}).get("hallazgos") or [])
+        hoy = time.strftime("%Y-%m-%d")
+        h = [x for x in self.est.get("postura_hist") or [] if x[0] != hoy]
+        h.append([hoy, nota_postura(hall), nota_postura(ad), len(hall)])
+        self.est["postura_hist"] = h[-180:]
+        inv["postura"] = {"hist": self.est["postura_hist"]}
+
     def run(self):
         while True:
             try:
+                self.historial_postura()
                 self.acumular()
                 self.revisar()
                 self.resumen()

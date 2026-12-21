@@ -50,7 +50,7 @@ import sauron_exposicion
 import sauron_salud
 import sauron_auth  # noqa: E402  (inteligencia de IP, avisos, agentes de defensa y aprendizaje)
 
-VERSION = "1.14.1"
+VERSION = "1.15.0"
 CASA = os.path.join(os.path.expanduser("~"), ".sauron")
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ORIGENES_BASE = ["https://noctumbria.github.io", "null", "http://127.0.0.1", "http://localhost"]
@@ -844,15 +844,30 @@ def postura_ad(inv):
     spn = [u for u in hab if u["spn"] and u["sam"].lower() != "krbtgt"]
     if spn:
         adm = [u for u in spn if u["sam"].lower() in priv]
+
+        def servicios(u):
+            s = sorted({x.split("/")[0] + " en " + x.split("/")[1].split(":")[0].split(".")[0] for x in u.get("spns") or [] if "/" in x})
+            return f"{u['sam']}: {', '.join(s[:8])}" if s else u["sam"]
+        sql_adm = [u for u in adm if any(x.lower().startswith("mssqlsvc/") for x in u.get("spns") or [])]
         H(4 if adm else 2, f"{len(spn)} cuentas de usuario con SPN (kerberoasting)" + (" — incluye administradores" if adm else ""),
-          "Su clave puede descifrarse sin conexión pidiendo un ticket de servicio.", sorted(u["sam"] for u in spn), "Claves largas (25+), gMSA o quitar el SPN si no se usa.")
-    n_da = 0
-    for g in inv.get("grupos") or []:
-        if g.get("sid", "").endswith("-512"):
-            n_da = len(g.get("miembros") or [])
-    if n_da > 5:
-        H(3, f"{n_da} miembros en Admins. del dominio", "Cada cuenta de administrador de dominio es una llave maestra; lo recomendable es muy pocas.",
-          sorted(m for g in inv["grupos"] if g.get("sid", "").endswith("-512") for m in g["miembros"]), "Reducir al mínimo y separar cuentas personales de las administrativas.")
+          "Su clave puede descifrarse sin conexión pidiendo un ticket de servicio."
+          + (" SQL Server corre con una cuenta administradora: si descifran su clave, el atacante queda dueño del dominio." if sql_adm else ""),
+          [servicios(u) for u in sorted(spn, key=lambda u: u["sam"])],
+          "Mover cada servicio a una cuenta de servicio administrada (gMSA) o a una cuenta dedicada sin privilegios con clave de 25+ caracteres, "
+          "y después quitar el SPN de la cuenta administradora. Mientras tanto, asegurar que su clave sea larga y aleatoria.")
+    da = sorted({m for g in inv.get("grupos") or [] if g.get("sid", "").endswith("-512") for m in g.get("miembros") or []})
+    da_eq = [m for m in da if m.endswith("$")]
+    da_off = [m for m in da if not m.endswith("$") and m.lower() in por_sam and por_sam[m.lower()]["uac"] & UAC_DESHABILITADA]
+    da_on = [m for m in da if m not in da_eq and m not in da_off]
+    if len(da_on) > 5:
+        H(3, f"{len(da_on)} cuentas habilitadas en Admins. del dominio", "Cada cuenta de administrador de dominio es una llave maestra; lo recomendable es muy pocas (2 a 4).",
+          da_on, "Dejar solo cuentas administrativas personales (separadas de la cuenta de uso diario) y quitar el resto.")
+    if da_off:
+        H(2, f"{len(da_off)} cuentas deshabilitadas siguen en Admins. del dominio", "Si alguien vuelve a habilitar una, queda como administrador del dominio al instante.",
+          da_off, "Sacarlas del grupo (no cambia nada para nadie: ya están deshabilitadas).")
+    if da_eq:
+        H(2, f"{len(da_eq)} cuentas de equipo en Admins. del dominio", "Quien controle cualquiera de esos servidores controla el dominio. Suele quedar así al instalar un clúster.",
+          da_eq, "Quitar los equipos del grupo y darle al clúster solo el permiso de crear objetos en su unidad organizativa.", "equipos")
     viejas = [a for a in admins_hab if a.get("clave") and dias(a["clave"]) > 365]
     if viejas:
         H(3, f"{len(viejas)} administradores con la misma contraseña hace más de un año", "Cuentas privilegiadas con claves antiguas.", sorted(a["sam"] for a in viejas),
@@ -1534,7 +1549,9 @@ class Entra(Fuente):
                     continue
                 ra[f"{a['principalId']}|{a['appRoleId']}"] = {"sp": a["principalId"], "perm": val.get(a["appRoleId"], a["appRoleId"]), "res": rnom}
         cr = {}
-        for x, tipo_obj in [(a, "app") for a in apps] + [(a, "sp") for a in sps]:
+        administradas = {"p2p server", "sharepoint online client extensibility web application principal"}
+        sps_propios = [x for x in sps if not sp[x["id"]]["ms"] and (x.get("displayName") or "").lower() not in administradas]
+        for x, tipo_obj in [(a, "app") for a in apps if (a.get("displayName") or "").lower() not in administradas] + [(a, "sp") for a in sps_propios]:
             for c in (x.get("passwordCredentials") or []) + (x.get("keyCredentials") or []):
                 cr[f"{x['id']}|{c.get('keyId')}"] = {"app": x.get("displayName") or x.get("appId"), "appId": x.get("appId"), "obj": tipo_obj,
                                                     "tipo": "certificado" if "usage" in c or "type" in c else "secreto",
