@@ -670,6 +670,7 @@ class Defensa(threading.Thread):
         self.incidentes = []
         # historial permanente de incidentes (90 días): el motor solo ve la ventana activa
         self.historial = {i["id"]: i for i in _leer("historial.json", {}).get("incidentes", []) if i.get("id")}
+        self._alias_hist = {}  # id nuevo -> id con que quedó en el historial
         self._hist_guardado = 0
         self.motor = {"estado": "sin iniciar", "ultimo": None, "eventos": 0, "detecciones": 0, "error": ""}
         self.proc = None
@@ -723,6 +724,7 @@ class Defensa(threading.Thread):
             nubes.sort()
         return {"consola": self.srv.cfg.get("consola", {}), "supresiones": [s["firma"] for s in self.aprendizaje.get("supresiones", [])],
                 "ioc": sorted(info), "ioc_info": info, "nubes": nubes,
+                "externas": [x for x in self.srv.fichas.get("externas_autorizadas", []) if x[1] < 2 ** 32],
                 "ventana_horas": float((self.srv.cfg.get("motor") or {}).get("ventana_horas", 6))}
 
     # ---------------------------------------------------------------- resguardos
@@ -1005,13 +1007,33 @@ class Defensa(threading.Thread):
                     if e.get("t") in ("host", "usuario", "ip") and e.get("v"):
                         k = (e["t"], e["v"])
                         ents[k] = ents.get(k, 0) + 1
-            h = self.historial.get(i["id"]) or {"id": i["id"], "visto": t}
+            # El id lleva la hora de la primera detección y cambia cuando la ventana avanza: si un incidente reciente
+            # (visto en las últimas 2 h) tiene el mismo actor y la misma detección principal, es el mismo y se continúa.
+            hs = self.huellas_de(i)
+            clave = i["id"]
+            if clave not in self.historial:
+                clave = self._alias_hist.get(i["id"]) or clave
+            if clave not in self.historial and hs:
+                ent = {x for x in hs if x.startswith("ent:")}
+                det = {x for x in hs if x.startswith("det:")}
+                for k, v in sorted(self.historial.items(), key=lambda x: -(x[1].get("ultimo") or 0))[:400]:
+                    if (v.get("ultimo") or 0) < t - 7200:
+                        break
+                    vh = set(v.get("huellas") or [])
+                    if (vh & det) and (not ent or vh & ent):
+                        clave = k
+                        self._alias_hist[i["id"]] = k
+                        break
+            h = self.historial.get(clave) or {"id": clave, "visto": t}
+            h["huellas"] = sorted(hs)
             h.update(titulo=i.get("titulo"), score=max(h.get("score") or 0, i.get("score") or 0), sev=max(h.get("sev") or 0, i.get("sev") or 0),
                      ts=i.get("ts"), tsFin=max(h.get("tsFin") or 0, i.get("tsFin") or 0), fuentes=i.get("fuentes") or [], tacticas=i.get("tacticas") or [],
                      tecnicas=sorted({d.get("tecnica") for d in dets if d.get("tecnica")}), detectores=sorted({d.get("detector") for d in dets if d.get("detector")}),
                      ndet=max(h.get("ndet") or 0, len(dets)), p0=i.get("p0"), origen=i.get("origen"), ultimo=t,
                      entidades=[{"t": k[0], "v": k[1], "n": n} for k, n in sorted(ents.items(), key=lambda x: -x[1])[:10]])
-            self.historial[i["id"]] = h
+            self.historial[clave] = h
+        if len(self._alias_hist) > 20000:
+            self._alias_hist = dict(list(self._alias_hist.items())[-10000:])
         if hay_nuevos or t - self._hist_guardado > 300:
             limite = t - 90 * 86400
             self.historial = {k: v for k, v in self.historial.items() if (v.get("ultimo") or 0) >= limite}

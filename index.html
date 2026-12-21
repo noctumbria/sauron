@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'self' http://127.0.0.1:* http://localhost:*; font-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'self'; manifest-src 'self'; form-action 'none'; base-uri 'none'">
-<script>window.SAURON_EDICION = "beta"; window.SAURON_VERSION = "1.11.2";</script>
+<script>window.SAURON_EDICION = "beta"; window.SAURON_VERSION = "1.12.0";</script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SAURON BETA · Demostración con datos ficticios</title>
 <meta name="description" content="SAURON convierte miles de líneas de registros (firewall, dominio, Microsoft 365, antivirus, Linux) en incidentes con su historia de ataque. Corre en el navegador, sin red.">
@@ -1434,7 +1434,7 @@ body.rol-lector #t-defensa button.pri, body.rol-lector #t-defensa .btn.pri, body
     fbIntentos: 8, fbVentanaMin: 10, sprayUsuarios: 5, mfaFallas: 3, exitoTrasMin: 30,
     escaneoPuertos: 15, escaneoHosts: 20, lateralEquipos: 3, exfilMB: 200, beaconMin: 8,
     ventanaCorrelacionH: 6,
-    ioc: "", iocInfo: {}, nubes: [], reglas: "", confiables: "", equiposAdmin: "", cuentasTrampa: "", noEnlazar: "", dominiosPropios: "", dnsInternos: "", destinosConfiables: "",
+    ioc: "", iocInfo: {}, nubes: [], externas: [], automatizadoMin: 12, reglas: "", confiables: "", equiposAdmin: "", cuentasTrampa: "", noEnlazar: "", dominiosPropios: "", dnsInternos: "", destinosConfiables: "",
     vtActivo: false, vtPuente: "http://127.0.0.1:8765", vtTTLh: 24, vtMax: 60, vtUmbral: 3,
   };
 
@@ -1451,6 +1451,7 @@ body.rol-lector #t-defensa button.pri, body.rol-lector #t-defensa .btn.pri, body
     c._dnsInternos = new Set(lista(c.dnsInternos));
     c._destConf = lista(c.destinosConfiables).map(parseCidr).filter(Boolean);
     c._nubes = Array.isArray(c.nubes) ? c.nubes.slice().sort((a, b) => a[0] - b[0]) : [];
+    c._externas = Array.isArray(c.externas) ? c.externas : []; // [ini, fin, objeto, política, nombre, destino] leídos del firewall
     c._trampa = new Set(lista(Array.isArray(c.cuentasTrampa) ? c.cuentasTrampa.join("\n") : c.cuentasTrampa).map((x) => normUsuario(x)).filter(Boolean));
     c.interno = (ip) => !!ip && enRedes(ip, c._redes);
     return c;
@@ -1638,17 +1639,31 @@ body.rol-lector #t-defensa button.pri, body.rol-lector #t-defensa .btn.pri, body
       // los autorizó TI (integraciones de proveedores). Su acceso automatizado de noche no es un intruso.
       const autorizadas = new Map();
       for (const e of E) if (e.tipo === "trafico" && e.accion === "permitido" && e.srcip && !c.interno(e.srcip) && e.extra.politica && e.extra.politica !== "0" && /^(22|2222|3389)$/.test(String(e.dport))) autorizadas.set(e.srcip, e.extra.politica);
-      for (const r of rafagas(remoto, (e) => e.usuario + (autorizadas.has(e.srcip) ? "|aut" : ""), 6 * 3600e3)) {
+      const polDe = (ip) => autorizadas.get(ip) || (externaAutorizada(c, ip) || {}).politica;
+      const rutina = rutinaDe(E, c);
+      const clase = (e) => (polDe(e.srcip) ? "|aut" : !c.interno(e.srcip) ? "" : rutina(e) ? "|rut" : "");
+      for (const r of rafagas(remoto, (e) => e.usuario + clase(e), 6 * 3600e3)) {
         const e0 = r.ev[0];
         const ips = uniq(r.ev.map((e) => e.srcip));
-        const aut = ips.length && ips.every((ip) => autorizadas.has(ip));
+        const aut = ips.length && ips.every((ip) => polDe(ip));
+        if (!aut && clase(e0) === "|rut") {
+          // tareas programadas entre equipos internos (respaldos, sincronización, monitoreo)
+          out.push(det({
+            detector: this.id, eventos: r.ev, tactica: "TA0001", tecnica: "T1078", sev: 1,
+            titulo: `Accesos automatizados fuera de horario: ${e0.usuario} desde ${ips.length === 1 ? ips[0] : ips.length + " equipos internos"}`,
+            resumen: `${r.ev.length} accesos por ${uniq(r.ev.map(canalDe)).join(", ")} a ${lista(uniq(r.ev.map((e) => e.host)))} desde ${ips.join(", ")}: la misma cuenta desde el mismo origen al mismo equipo una y otra vez, propio de tareas programadas.` +
+              (/^(root|administrador|administrator)$/i.test(e0.usuario) && r.ev.some((e) => e.extra.metodo === "password") ? ` Ojo: usan ${e0.usuario} con contraseña; conviene una cuenta de servicio con llave.` : ""),
+            entidades: ips.map((ip) => ({ t: "ip", v: ip, rol: "origen" })),
+          }));
+          continue;
+        }
         const conClave = r.ev.some((e) => e.extra.metodo === "password");
         const priv = /^(root|administrador|administrator|admin)$/i.test(e0.usuario);
         out.push(det({
           detector: this.id, eventos: r.ev, tactica: "TA0001", tecnica: "T1078", sev: aut ? 1 : 2,
           titulo: aut ? `Acceso automatizado de integración externa autorizada: ${e0.usuario}` : `Acceso remoto fuera de horario: ${e0.usuario} (${V.fmtHora(e0.ts).slice(0, 5)})`,
           resumen: aut
-            ? `${r.ev.length} acceso(s) por ${uniq(r.ev.map(canalDe)).join(", ")} desde ${ips.join(", ")}, IPs que el firewall permite por la política ${uniq(ips.map((ip) => autorizadas.get(ip))).join(", ")} (autorizadas por TI).` +
+            ? `${r.ev.length} acceso(s) por ${uniq(r.ev.map(canalDe)).join(", ")} desde ${ips.join(", ")}, IPs que el firewall permite por la política ${uniq(ips.map(polDe)).join(", ")}${uniq(ips.map((ip) => (externaAutorizada(c, ip) || {}).objeto).filter(Boolean)).length ? ` (${uniq(ips.map((ip) => (externaAutorizada(c, ip) || {}).objeto).filter(Boolean)).join(", ")})` : ""}, autorizadas por TI.` +
               (priv && conClave ? ` Ojo: entra como ${e0.usuario} y con contraseña desde internet; conviene una cuenta sin privilegios con llave.` : conClave ? " Entra con contraseña desde internet; conviene usar llave." : "")
             : `${r.ev.length} acceso(s) por ${uniq(r.ev.map(canalDe)).join(", ")} fuera del horario ${c.horaDesde}:00–${c.horaHasta}:00 desde ${ips.join(", ")}.`,
           entidades: [{ t: "usuario", v: e0.usuario, rol: "objetivo" }, ...uniq(r.ev.map((e) => e.srcip)).map((ip) => ({ t: "ip", v: ip, rol: "origen" })), ...uniq(r.ev.map((e) => e.host)).map((h) => ({ t: "host", v: h, rol: "objetivo" }))],
@@ -1658,6 +1673,20 @@ body.rol-lector #t-defensa button.pri, body.rol-lector #t-defensa .btn.pri, body
     },
   };
 
+  // Origen de internet autorizado por una política del firewall (leída por el servidor): devuelve la regla o null
+  function externaAutorizada(c, ip) {
+    const n = V.ipNum(ip);
+    if (n === null) return null;
+    const x = c._externas.find((r) => n >= r[0] && n <= r[1]);
+    return x ? { objeto: x[2], politica: x[3], nombre: x[4] } : null;
+  }
+  // Inicios de sesión «de rutina»: la misma cuenta desde el mismo origen al mismo equipo muchas veces en la ventana
+  // (respaldos, sincronizaciones, monitoreo). Una persona no entra 12 veces seguidas; un script sí.
+  function rutinaDe(E, c) {
+    const n = new Map();
+    for (const e of E) if (e.tipo === "auth" && e.accion === "ok" && e.usuario && e.srcip) { const k = e.usuario + "|" + e.srcip + "|" + (e.host || ""); n.set(k, (n.get(k) || 0) + 1); }
+    return (e) => (n.get(e.usuario + "|" + e.srcip + "|" + (e.host || "")) || 0) >= c.automatizadoMin;
+  }
   // Dueño del rango de una IP (RDAP resuelto por el servidor), por búsqueda binaria
   function duenoDe(c, ip) {
     const n = V.ipNum(ip), l = c._nubes;
@@ -1852,12 +1881,22 @@ body.rol-lector #t-defensa button.pri, body.rol-lector #t-defensa .btn.pri, body
       const out = [];
       const ok = E.filter((e) => e.tipo === "auth" && e.accion === "ok" && e.srcip && e.host && c.interno(e.srcip) &&
         (e.fuente !== "Windows" || ["3", "10"].includes(String(e.extra.logonType))));
+      const rutinaLat = rutinaDe(E, c);
       for (const r of rafagas(ok, (e) => e.srcip, 30 * 60e3)) {
         const hosts = uniq(r.ev.map((e) => e.host));
         if (hosts.length < c.lateralEquipos) continue;
         const users = uniq(r.ev.map((e) => e.usuario));
         const canales = uniq(r.ev.map(canalDe));
         const nombre = uniq(r.ev.map((e) => e.srcHost).filter(Boolean))[0] || "";
+        if (!c._admin.has(r.k) && r.ev.every(rutinaLat)) {
+          out.push(det({
+            detector: this.id, eventos: r.ev, tactica: "TA0008", tecnica: "T1021", sev: 1,
+            titulo: `Tareas automáticas desde ${nombre || r.k}: ${hosts.length} equipos`,
+            resumen: `Inicios de sesión repetitivos en ${lista(hosts)} con ${lista(users)} por ${canales.join(", ")}: cada combinación cuenta-equipo se repite al menos ${c.automatizadoMin} veces en la ventana, propio de respaldos, sincronización o monitoreo. Si aparece un equipo o cuenta nueva, sale aparte.`,
+            entidades: [{ t: "ip", v: r.k, rol: "origen" }],
+          }));
+          continue;
+        }
         if (c._admin.has(r.k) || (nombre && c._admin.has(nombre.toLowerCase()))) {
           // estación de administración de TI: es su trabajo; se registra, pero no encadena incidentes con todo lo que toca
           out.push(det({
@@ -3784,7 +3823,7 @@ window.SAURON_DEMO = {"archivos": [{"nombre": "fortigate-fg-demo.log", "contenid
     const juntar = (a, b) => [a || "", ...(b || [])].join("\n");
     const ctxS = (est.modo === "vivo" && V.vivo.contexto) || {};
     const r = V.detectar(est.eventos, Object.assign({}, cfgUsuario, {
-      iocInfo: ctxS.ioc_info || {}, nubes: ctxS.nubes || [],
+      iocInfo: ctxS.ioc_info || {}, nubes: ctxS.nubes || [], externas: ctxS.externas || [],
       noEnlazar: juntar(cfgUsuario.noEnlazar, pistas.noEnlazar), dnsInternos: juntar(cfgUsuario.dnsInternos, pistas.dnsInternos),
       destinosConfiables: juntar(cfgUsuario.destinosConfiables, pistas.destinosConfiables),
       cuentasTrampa: juntar(cfgUsuario.cuentasTrampa, pistas.cuentasTrampa), equiposAdmin: juntar(cfgUsuario.equiposAdmin, pistas.equiposAdmin),

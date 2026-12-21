@@ -52,7 +52,7 @@ async function analizar() {
   for (const [ip, d] of Object.entries(nombres.ips || {})) { const h = V.normHost(d.n); if (h) ipHost[ip] = h; }
   Object.assign(ipHost, enr.ipHost);
   const p = ctx.consola || {};
-  const r = V.detectar(eventos, { noEnlazar: p.noEnlazar || "", dnsInternos: p.dnsInternos || "", destinosConfiables: p.destinosConfiables || "", equiposAdmin: p.equiposAdmin || "", cuentasTrampa: (p.cuentasTrampa || []).join("\n"), ioc: (ctx.ioc || []).join("\n"), iocInfo: ctx.ioc_info || {}, nubes: ctx.nubes || [] });
+  const r = V.detectar(eventos, { noEnlazar: p.noEnlazar || "", dnsInternos: p.dnsInternos || "", destinosConfiables: p.destinosConfiables || "", equiposAdmin: p.equiposAdmin || "", cuentasTrampa: (p.cuentasTrampa || []).join("\n"), ioc: (ctx.ioc || []).join("\n"), iocInfo: ctx.ioc_info || {}, nubes: ctx.nubes || [], externas: ctx.externas || [] });
   const sup = new Set(ctx.supresiones || []);
   const dets = r.detecciones.filter((d) => !sup.has(firma(d)));
   const incs = V.correlacionar(dets, { cfg: r.cfg, ipHost });

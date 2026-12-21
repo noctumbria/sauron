@@ -26,6 +26,7 @@ import email.utils
 import gzip
 import hashlib
 import html
+import ipaddress
 import json
 import os
 import re
@@ -49,7 +50,7 @@ import sauron_exposicion
 import sauron_salud
 import sauron_auth  # noqa: E402  (inteligencia de IP, avisos, agentes de defensa y aprendizaje)
 
-VERSION = "1.11.2"
+VERSION = "1.12.0"
 CASA = os.path.join(os.path.expanduser("~"), ".sauron")
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ORIGENES_BASE = ["https://noctumbria.github.io", "null", "http://127.0.0.1", "http://localhost"]
@@ -348,6 +349,57 @@ class FortiGate(Fuente):
                 partes.append(f'{k}="{s}"')
         return " ".join(partes)
 
+    def leer_politicas(self):
+        """Orígenes de internet que las políticas del firewall dejan entrar (solo lectura, /cmdb): así SAURON sabe qué
+        integraciones autorizó TI (proveedores por SSH, SFTP…) aunque no vea el registro de cada conexión."""
+        if ahora() - getattr(self, "pol_t", 0) < float(self.cfg.get("politicas_cada_s", 6 * 3600)):
+            return
+        self.pol_t = ahora()
+        q = urllib.parse.quote
+        cache = {}
+
+        def resolver(nombre, prof=0):
+            if nombre in cache or prof > 4:
+                return cache.get(nombre, [])
+            rangos = []
+            try:
+                a = (self._get("/api/v2/cmdb/firewall/address/" + q(nombre, safe="")).get("results") or [{}])[0]
+                if a.get("type") == "ipmask" and a.get("subnet"):
+                    red = ipaddress.ip_network(a["subnet"].replace(" ", "/"), strict=False)
+                    rangos.append((int(red.network_address), int(red.broadcast_address)))
+                elif a.get("type") == "iprange" and a.get("start-ip"):
+                    rangos.append((int(ipaddress.ip_address(a["start-ip"])), int(ipaddress.ip_address(a["end-ip"]))))
+            except urllib.error.HTTPError:
+                try:
+                    g = (self._get("/api/v2/cmdb/firewall/addrgrp/" + q(nombre, safe="")).get("results") or [{}])[0]
+                    for m in g.get("member") or []:
+                        rangos += resolver(m["name"], prof + 1)
+                except Exception:
+                    pass
+            except Exception:
+                pass
+            cache[nombre] = rangos
+            return rangos
+
+        try:
+            pols = self._get("/api/v2/cmdb/firewall/policy?format=policyid|name|srcintf|srcaddr|dstaddr|service|action|status").get("results") or []
+            ext = []
+            for p in pols:
+                if p.get("action") != "accept" or p.get("status") == "disable":
+                    continue
+                if not any(re.search(r"wan|internet|isp", i.get("name", ""), re.I) for i in p.get("srcintf") or []):
+                    continue
+                for a in p.get("srcaddr") or []:
+                    if a.get("name", "").lower() in ("all", "none", "any"):
+                        continue
+                    for ini, fin in resolver(a["name"]):
+                        ext.append([ini, fin, a["name"], str(p.get("policyid")), p.get("name") or "",
+                                    ", ".join(d["name"] for d in p.get("dstaddr") or [])[:60]])
+            self.srv.fichas["externas_autorizadas"] = sorted(ext)
+            self.srv.fichas["externas_leido"] = ahora()
+        except Exception as e:
+            log(f"FortiGate: no pude leer las políticas ({str(e)[:120]})")
+
     def leer_dhcp(self):
         """Concesiones DHCP vigentes: dan el nombre del equipo que tiene cada IP ahora (solo lectura, /monitor)."""
         if ahora() - self.dhcp_t < float(self.cfg.get("dhcp_cada_s", 120)):
@@ -369,6 +421,8 @@ class FortiGate(Fuente):
     def ciclo(self):
         if self.cfg.get("dhcp", True):
             self.leer_dhcp()
+        if self.cfg.get("politicas", True):
+            self.leer_politicas()
         lineas, errores = [], []
         if self.cfg.get("logs") is False:  # el tráfico llega completo por syslog: la API solo aporta DHCP y versión
             return []
