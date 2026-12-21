@@ -81,13 +81,22 @@ def generar(srv, mes=None, version=""):
     with d.lock:
         hist = list(d.historial.values())
         reg = list(d.registro)
-        mensual = dict((getattr(d, "mensual", {}) or {}).get(mes) or {})
         tri = dict((d.aprendizaje or {}).get("triage", {}))
         modo = d.modo
     inv = srv.inventario
-    incs = [h for h in hist if ini * 1000 <= (h.get("ts") or 0) < fin * 1000]
+    # Un mismo patrón puede quedar varias veces en el historial (p. ej. antes de la 1.12.1 el id cambiaba con la ventana):
+    # se cuenta un incidente por título y día, con la gravedad y el puntaje más altos que alcanzó
+    unicos = {}
+    for h in hist:
+        if not ini * 1000 <= (h.get("ts") or 0) < fin * 1000:
+            continue
+        k = (str(h.get("titulo") or "")[:120], time.strftime("%Y-%m-%d", time.localtime((h.get("ts") or 0) / 1000)))
+        x = unicos.get(k)
+        if not x or (int(h.get("sev") or 0), int(h.get("score") or 0)) > (int(x.get("sev") or 0), int(x.get("score") or 0)):
+            unicos[k] = h
+    incs = list(unicos.values())
     graves = [h for h in incs if int(h.get("sev") or 0) >= 2]
-    conteo = {s: max(int(mensual.get(str(s), 0)), sum(1 for h in incs if int(h.get("sev") or 0) == s)) for s in (1, 2, 3, 4)}
+    conteo = {s: sum(1 for h in incs if int(h.get("sev") or 0) == s) for s in (1, 2, 3, 4)}
     por_dia = collections.defaultdict(lambda: collections.Counter())
     for h in graves:
         k = int(((h.get("ts") or 0) / 1000 - ini) // 86400)
@@ -276,7 +285,7 @@ def generar(srv, mes=None, version=""):
   <h2>Alcance y método</h2>
   <div class="nota">SAURON correlaciona en tiempo real los registros del FortiGate, los controladores de dominio, el Active Directory, los servidores Linux, Bitdefender GravityZone,
   Entra ID{', Microsoft 365' if any(f.get('id') == 'm365' and f.get('estado') == 'ok' for f in fuentes) else ''}, las alertas del CSIRT Nacional y sus señuelos, con detectores propios y reglas Sigma mapeadas a MITRE ATT&amp;CK.
-  Los incidentes de gravedad baja se informan como conteo. Las cifras de cobertura, exposición, postura y fuentes corresponden al momento en que se generó el informe.
+  Un incidente que se repite con el mismo título el mismo día se cuenta una vez. Los de gravedad baja se informan como conteo y el historial conserva los más recientes. Las cifras de cobertura, exposición, postura y fuentes corresponden al momento en que se generó el informe.
   {'Los datos del mes en curso son parciales.' if en_curso else ''}</div>
   <div class="pie">SAURON · informe generado automáticamente el {E(_fecha(t, True))} · uso interno.</div>
 </div></body></html>"""

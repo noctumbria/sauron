@@ -670,13 +670,6 @@ class Defensa(threading.Thread):
         self.incidentes = []
         # historial permanente de incidentes (90 días): el motor solo ve la ventana activa
         self.historial = {i["id"]: i for i in _leer("historial.json", {}).get("incidentes", []) if i.get("id")}
-        # Conteo mensual de incidentes por gravedad (para el informe mensual: el historial detallado recorta los bajos)
-        self.mensual = _leer("mensual.json", {})
-        if not self.mensual:  # primera vez: se siembra con el historial que ya existe
-            for h in self.historial.values():
-                mes = time.strftime("%Y-%m", time.localtime((h.get("ts") or 0) / 1000))
-                m = self.mensual.setdefault(mes, {"1": 0, "2": 0, "3": 0, "4": 0})
-                m[str(int(h.get("sev") or 1))] = m.get(str(int(h.get("sev") or 1)), 0) + 1
         self._alias_hist = {}  # id nuevo -> id con que quedó en el historial
         # Línea base aprendida: cuenta|origen|equipo -> días en que hubo inicios de sesión (14 días). Lo que se repite
         # en 3 días distintos es rutina (respaldos, monitoreo, integraciones); lo nuevo se sigue viendo como antes.
@@ -1037,9 +1030,7 @@ class Defensa(threading.Thread):
                         clave = k
                         self._alias_hist[i["id"]] = k
                         break
-            nuevo = clave not in self.historial
             h = self.historial.get(clave) or {"id": clave, "visto": t}
-            sev_antes = int(h.get("sev") or 0)
             h["huellas"] = sorted(hs)
             h.update(titulo=i.get("titulo"), score=max(h.get("score") or 0, i.get("score") or 0), sev=max(h.get("sev") or 0, i.get("sev") or 0),
                      ts=i.get("ts"), tsFin=max(h.get("tsFin") or 0, i.get("tsFin") or 0), fuentes=i.get("fuentes") or [], tacticas=i.get("tacticas") or [],
@@ -1047,13 +1038,6 @@ class Defensa(threading.Thread):
                      ndet=max(h.get("ndet") or 0, len(dets)), p0=i.get("p0"), origen=i.get("origen"), ultimo=t,
                      entidades=[{"t": k[0], "v": k[1], "n": n} for k, n in sorted(ents.items(), key=lambda x: -x[1])[:10]])
             self.historial[clave] = h
-            sev_ahora = int(h.get("sev") or 0)
-            if nuevo or sev_ahora > sev_antes:
-                mes = time.strftime("%Y-%m", time.localtime((h.get("ts") or t * 1000) / 1000))
-                m = self.mensual.setdefault(mes, {"1": 0, "2": 0, "3": 0, "4": 0})
-                if not nuevo and sev_antes:
-                    m[str(sev_antes)] = max(0, m.get(str(sev_antes), 0) - 1)
-                m[str(sev_ahora)] = m.get(str(sev_ahora), 0) + 1
         if len(self._alias_hist) > 20000:
             self._alias_hist = dict(list(self._alias_hist.items())[-10000:])
         if hay_nuevos or t - self._hist_guardado > 300:
@@ -1066,7 +1050,6 @@ class Defensa(threading.Thread):
                 cupo = max(2000, 8000 - len(graves))
                 self.historial = {**graves, **dict(bajos[-cupo:])}
             _guardar("historial.json", {"incidentes": list(self.historial.values())})
-            _guardar("mensual.json", {k: v for k, v in sorted(self.mensual.items())[-24:]})
             self._hist_guardado = t
 
     def aprender_accesos(self, accesos):

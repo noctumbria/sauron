@@ -50,7 +50,7 @@ import sauron_exposicion
 import sauron_salud
 import sauron_auth  # noqa: E402  (inteligencia de IP, avisos, agentes de defensa y aprendizaje)
 
-VERSION = "1.13.0"
+VERSION = "1.13.1"
 CASA = os.path.join(os.path.expanduser("~"), ".sauron")
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ORIGENES_BASE = ["https://noctumbria.github.io", "null", "http://127.0.0.1", "http://localhost"]
@@ -2178,7 +2178,7 @@ RE_COD_ALERTA = re.compile(r"\b([A-Z]{3}\d{2}-\d{5})\b")
 TIPOS_ALERTA = {"AVC": "Vulnerabilidad", "VSA": "Vulnerabilidad", "ACF": "Campaña fraudulenta", "AFD": "Filtración de datos", "AMV": "Malware", "IOC": "Indicadores de compromiso"}
 # Familias que SAURON reconoce solo, desde el inventario (patrón sobre el texto de la alerta -> qué activos toca)
 FAMILIAS = [  # (nombre, patrón, fuente, exclusión sobre el título)
-    ("Fortinet FortiGate", r"\bforti(os|gate|proxy|manager|analyzer)\b", "fortigate", None),
+    ("Fortinet FortiGate", r"\bforti(os|gate|proxy)\b", "fortigate", None),  # FortiManager/FortiAnalyzer no están en el inventario
     ("FortiClient (VPN SSL)", r"\bforticlient\b", "fortigate", None),
     ("Active Directory", r"active directory|\bkerberos\b|\bnetlogon\b|domain controller|controlador de dominio", "dc", None),
     ("Microsoft 365", r"microsoft 365|office 365|exchange online|\bentra\b|azure ad|sharepoint online|\bteams\b|\boutlook\b", "entra", None),
