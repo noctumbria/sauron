@@ -19,6 +19,21 @@ ahora = time.time
 PESO_POSTURA = {4: 0.10, 3: 0.06, 2: 0.03, 1: 0.01}  # igual que la consola (notaPostura)
 
 
+def centinela(srv, inc, caidas):
+    """La cara del Centinela (la misma regla que la consola, js/centinela.js), en palabras para Teams."""
+    inv = srv.inventario
+    hall = (((inv.get("ad") or {}).get("hallazgos")) or []) + (((inv.get("entra") or {}).get("hallazgos")) or []) + (((inv.get("bitdefender") or {}).get("hallazgos")) or [])
+    p = nota_postura(hall) if hall else None
+    if any(v.get("v") == 4 and ahora() - (v.get("fin") or 0) < 7200 for v in inc):
+        return "furioso: hay un incidente crítico activo"
+    if caidas:
+        return "de reojo: " + ", ".join(caidas) + " con problemas"
+    if p is None:
+        return "sin datos de postura"
+    cara = "en calma" if p >= 90 else "en alerta" if p >= 70 else "golpeado" if p >= 50 else "muy golpeado"
+    return f"{cara} (postura total {p}/100)"
+
+
 def nota_postura(hallazgos):
     n = 1.0
     for h in hallazgos or []:
@@ -214,6 +229,7 @@ class Salud(threading.Thread):
                   ("Acciones de defensa", f"{len(ejec)} ejecutadas · {len(prop)} propuestas · {len(fall)} fallidas"),
                   ("Avisos enviados", str(len(avisos))),
                   ("Cobertura de Bitdefender", f"{(cob.get('resumen') or {}).get('porcentaje', '—')}% · {len(falta)} sin protección" if cob else "—"),
+                  ("Centinela", centinela(self.srv, inc, mal)),
                   ("Postura del AD", f"{nota}/100" + (f" ({'+' if nota - base['nota'] >= 0 else ''}{nota - base['nota']} vs. ayer)" if base.get("nota") is not None else "")),
                   ("Eventos analizados", f"{eventos:,}".replace(",", ".") if eventos is not None else "—"),
                   ("Reglas Sigma activas", str(((self.srv.sigma.resumen() if getattr(self.srv, "sigma", None) else {}) or {}).get("activas", "—")))]

@@ -50,7 +50,7 @@ import sauron_exposicion
 import sauron_salud
 import sauron_auth  # noqa: E402  (inteligencia de IP, avisos, agentes de defensa y aprendizaje)
 
-VERSION = "1.13.3"
+VERSION = "1.14.0"
 CASA = os.path.join(os.path.expanduser("~"), ".sauron")
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ORIGENES_BASE = ["https://noctumbria.github.io", "null", "http://127.0.0.1", "http://localhost"]
@@ -2531,7 +2531,11 @@ def resumen_movil(srv):
         "kpi": {"inc24": {s: sum(1 for v in inc24 if v.get("v") == s) for s in (4, 3, 2, 1)},
                 "ejecutadas24": sum(1 for r in reg if r.get("estado") == "ejecutada" and (r.get("ts") or 0) >= hoy),
                 "propuestas": len(de.get("propuestas") or []), "eventos": (de.get("motor") or {}).get("eventos"),
-                "postura": sauron_salud.nota_postura(ad.get("hallazgos")), "anci_expuestas": sum(1 for a in anci if a["exposicion"] == "expuesto"),
+                "postura": sauron_salud.nota_postura(ad.get("hallazgos")),
+                "postura_total": sauron_salud.nota_postura((ad.get("hallazgos") or []) + ((inv.get("entra") or {}).get("hallazgos") or [])
+                                                           + ((inv.get("bitdefender") or {}).get("hallazgos") or [])),
+                "ultima_defensa": max([r.get("ts") or 0 for r in reg if r.get("estado") == "ejecutada"] or [0]) or None,
+                "kev_stack": ((inv.get("csirt") or {}).get("resumen") or {}).get("kev_stack_30d"), "anci_expuestas": sum(1 for a in anci if a["exposicion"] == "expuesto"),
                 "bitdefender": ((inv.get("bitdefender") or {}).get("cobertura") or {}).get("resumen")},
         "incidentes": incs, "propuestas": de.get("propuestas") or [],
         "acciones": [r for r in reg if r.get("estado") in ("ejecutada", "revertida", "fallida", "descartada")][:40],

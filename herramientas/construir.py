@@ -12,15 +12,16 @@ Content-Security-Policy que prohíbe toda conexión de red salvo al propio equip
 Uso:  python herramientas/construir.py
 """
 import hashlib
+import base64
 import os
 import re
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
 RAIZ = os.path.dirname(AQUI)
-VERSION = "1.13.3"
+VERSION = "1.14.0"
 
 CSP = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
-       "img-src data: blob:; connect-src 'self' http://127.0.0.1:* http://localhost:*; font-src 'none'; media-src 'none'; "
+       "img-src data: blob:; connect-src 'self' http://127.0.0.1:* http://localhost:*; font-src data:; media-src 'none'; "
        "object-src 'none'; frame-src 'none'; worker-src 'self'; manifest-src 'self'; form-action 'none'; base-uri 'none'")
 
 EDICIONES = {
@@ -38,6 +39,25 @@ def leer(rel):
         return fh.read()
 
 
+def incrustar_fuentes(css):
+    """Las tipografías van dentro del HTML (la consola no carga nada externo: font-src data:)."""
+    def a_data(m):
+        with open(os.path.join(RAIZ, m.group(1)), "rb") as fh:
+            return "url(data:font/woff2;base64," + base64.b64encode(fh.read()).decode() + ")"
+    return re.sub(r"url\((fuentes/[\w.-]+\.woff2)\)", a_data, css)
+
+
+def centinela_movil():
+    """La app móvil lleva el mismo Centinela que la consola (su CSP no permite scripts externos)."""
+    p = os.path.join(RAIZ, "movil.html")
+    with open(p, encoding="utf-8") as fh:
+        html = fh.read()
+    nuevo = re.sub(r"(/\*CENTINELA-INI\*/).*?(/\*CENTINELA-FIN\*/)", lambda m: m.group(1) + "\n" + leer("js/centinela.js") + "\n" + m.group(2), html, flags=re.S)
+    if nuevo != html:
+        with open(p, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(nuevo)
+
+
 def armar(ed, c):
     html = leer("dev.html")
     html = html.replace("<!--CSP-->", f'<meta http-equiv="Content-Security-Policy" content="{CSP}">')
@@ -52,7 +72,7 @@ def armar(ed, c):
         for a, b in c["colores"].items():
             ico = ico.replace(a, b)
         html = html.replace(m.group(1), ico)
-    html = re.sub(r'<link rel="stylesheet" href="([^"]+)">', lambda m: f"<style>\n{leer(m.group(1))}\n</style>", html)
+    html = re.sub(r'<link rel="stylesheet" href="([^"]+)">', lambda m: f"<style>\n{incrustar_fuentes(leer(m.group(1)))}\n</style>", html)
 
     def script(m):
         rel = m.group(1)
@@ -71,5 +91,6 @@ def armar(ed, c):
     print(f"{c['salida']:13} {ed:8} {len(datos) / 1024:5.0f} KB  sha256 {hashlib.sha256(datos).hexdigest()}")
 
 
+centinela_movil()
 for ed, c in EDICIONES.items():
     armar(ed, c)

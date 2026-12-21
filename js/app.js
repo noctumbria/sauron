@@ -233,6 +233,7 @@
     const nInc = $("#nInc");
     nInc.textContent = est.incidentes.length;
     nInc.classList.toggle("alerta", altos > 0);
+    pintarHUD();
     renderEvidencias();
     let leyendo = (est.tab === "incidentes" && $("#detalle .det-cab")) || (est.tab === "eventos" && ($("#fTexto") || {}).value) || est.tab === "vt";
     if (enVivo && est.tab === "incidentes" && $("#detalle .det-cab")) {
@@ -1869,7 +1870,7 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
       const ref = $("#bAjustes"); ref.parentNode.insertBefore(c, ref);
       if (!u.puede_operar) document.body.classList.add("rol-lector");
     }).catch(() => {});
-    V.vivo.onDefensa = () => { pintarBadgeDefensa(); if (est.tab === "defensa" && !document.activeElement.closest("#t-defensa")) renderDefensa(); };
+    V.vivo.onDefensa = () => { pintarBadgeDefensa(); pintarHUD(); if (est.tab === "defensa" && !document.activeElement.closest("#t-defensa")) renderDefensa(); };
     V.vivo.onInventario = () => {
       if (priv.activo) construirMascara();
       pintarVivo(); pintarBadgeAnci(); avisarAnciNuevas();
@@ -1908,6 +1909,50 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
     np.textContent = hall.length ? hall.length : "–";
     np.classList.toggle("alerta", hall.some((h) => h.sev >= 3));
     pintarModo();
+    pintarHUD();
+  }
+  /** Barra inferior: el Centinela y el estado general, con los datos que tiene la consola en este momento. */
+  function pintarHUD() {
+    const h = $("#hud");
+    if (!h || !V.centinela) return;
+    const C = V.centinela, vv = V.vivo, inv = vv.inventario || {};
+    const ahora = Date.now();
+    const vigente = (i) => !["Cerrado", "Falso positivo"].includes(tri(i.id).estado);
+    const incs = (est.incidentes || []).filter(vigente);
+    const por = (sev) => incs.filter((i) => i.banda.sev === sev);
+    const criticos = por(4).filter((i) => ahora - (i.tsFin || i.ts) < 2 * 3600e3);
+    const hall = [...((inv.ad || {}).hallazgos || []), ...((inv.entra || {}).hallazgos || []), ...((inv.bitdefender || {}).hallazgos || [])];
+    const postura = hall.length ? notaPostura(hall) : null;
+    const fu = vv.estado ? vv.estado.fuentes : [];
+    const caidas = fu.filter((f) => f.estado === "error");
+    const vivas = fu.filter((f) => f.estado === "ok").length;
+    const cara = C.estadoDe({ postura, critico: criticos.length > 0, caidas: caidas.length, altos: por(3).length });
+    const reg = ((vv.defensa || {}).registro || []).filter((r) => r.estado === "ejecutada");
+    const ultima = reg.reduce((m, r) => Math.max(m, (r.ts || 0) * 1000), 0);
+    const def = C.defensaDe(ultima);
+    const hoy = reg.filter((r) => ahora - (r.ts || 0) * 1000 < 24 * 3600e3).length;
+    const agentes = ((vv.defensa || {}).agentes || []).filter((a) => a.activo).length;
+    const am = C.amenazaDe({ critico: criticos.length, altos: por(3).length, medios: por(2).length, otros: incs.length });
+    const kev = ((inv.csirt || {}).resumen || {}).kev_stack_30d;
+    const clsP = postura == null ? "" : postura >= 70 ? "ok" : postura >= 50 ? "med" : "mal";
+    const motivo = cara === "furioso" ? `${criticos.length} incidente(s) crítico(s) activo(s)` : cara === "reojo" ? `Fuente caída: ${caidas.map((f) => f.nombre).join(", ")}`
+      : postura != null ? `Postura ${postura}/100` : "Sin datos de postura";
+    const firma = [cara, def, postura, am.n, vivas, fu.length, incs.length, hoy, agentes, kev].join("|");
+    if (h.dataset.firma === firma) return;
+    h.dataset.firma = firma;
+    h.innerHTML = `
+      <div class="c"><div class="r">Postura</div><div class="d ${clsP}">${postura == null ? "—" : postura + "%"}</div></div>
+      <div class="c"><div class="r">Amenaza</div><div class="p ${am.n >= 4 ? "mal" : am.n === 3 ? "med" : "ok"}">${esc(am.nombre)}</div>
+        <div class="seg">${[1, 2, 3, 4, 5].map((i) => `<i class="${i <= am.n ? "on" + (i >= 4 ? " f" : "") : ""}"></i>`).join("")}</div></div>
+      <div class="c def"><div class="marco">${C.svg(def, 56)}</div><div><div class="r">Defensa</div>
+        <div class="p ${def === "feliz" ? "ok" : ""}" style="font-size:16px">${def === "feliz" ? "Resguardando" : "En guardia"}</div>
+        <div class="s">${agentes ? `${agentes} agentes` : "—"} · ${hoy} acción(es) en 24 h</div></div></div>
+      <div class="cara ${cara}" data-ir="postura" title="${esc(motivo)}. Abre la postura."><div class="marco">${C.svg(cara, 84)}</div><div class="s ${cara === "furioso" ? "mal" : ""}">${esc(C.NOMBRES[cara])}</div></div>
+      <div class="c extra"><div class="r">Fuentes</div><div class="d ${caidas.length ? "mal" : "ok"}">${fu.length ? `${vivas}/${fu.length}` : "—"}</div></div>
+      <div class="c extra"><div class="r">Incidentes</div><div class="d ${criticos.length || por(3).length ? "mal" : ""}">${incs.length}</div></div>
+      <div class="c extra"><div class="r">Explotadas KEV</div><div class="d ${kev ? "med" : ""}">${kev ?? "—"}</div></div>`;
+    const ir = h.querySelector("[data-ir]");
+    if (ir) ir.onclick = () => irTab(OFICIAL ? "postura" : "incidentes");
   }
   /** Franja bajo las pestañas: deja claro si lo que se ve es real, ficticio o cargado a mano. */
   function pintarModo() {
