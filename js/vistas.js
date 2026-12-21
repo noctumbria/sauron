@@ -46,6 +46,7 @@
     escudo: "M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z M9 12l2 2 4-4",
     lapiz: "M4 20h4L19 9l-4-4L4 16z M14 6l4 4",
     lupa: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14z M20 20l-4-4 M8 11h6",
+    nube: "M7 18a4 4 0 0 1-.6-7.96A6 6 0 0 1 18 9.5a4.25 4.25 0 0 1-.5 8.5z",
   };
   function claveIcono(e, cfg) {
     if (e.t === "ip") return cfg && cfg.interno(e.v) ? "interna" : "externa";

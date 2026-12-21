@@ -174,7 +174,8 @@ class Salud(threading.Thread):
         expo = (inv.get("exposicion") or {}).get("alertas") or {}
         expuestas = [c for c, x in expo.items() if x.get("estado") == "expuesto"]
         fuentes = self.srv.estado().get("fuentes") or []
-        mal = [f["nombre"] for f in fuentes if f.get("estado") != "ok"]
+        mal = [f["nombre"] for f in fuentes if f.get("estado") not in ("ok", "pendiente")]
+        pendientes = [f["nombre"] for f in fuentes if f.get("estado") == "pendiente"]
         seq = self.srv.flujo.seq
         eventos = seq - int(base.get("seq") or seq) if base.get("seq") else None
         lineas = []
@@ -194,6 +195,11 @@ class Salud(threading.Thread):
             lineas.append(f"**ANCI:** {len(nuevas)} alerta(s) nueva(s) que nos afectan: " + "; ".join(f"{a['cod']} {a['titulo'][:60]}" for a in nuevas[:4]))
         if expuestas:
             lineas.append(f"Alertas de la ANCI con equipos todavía expuestos: {len(expuestas)} (versión instalada frente a la que corrige).")
+        ayer = time.strftime("%Y-%m-%d", time.localtime(ahora() - 2 * 86400))
+        kev_nuevos = [x for x in cs.get("kev_stack") or [] if (x.get("agregado") or "") >= ayer]
+        if kev_nuevos:
+            lineas.append(f"**CISA KEV:** {len(kev_nuevos)} vulnerabilidad(es) que ya se explotan y tocan lo que tenemos: "
+                          + "; ".join(f"{x['cve']} ({x['producto']})" for x in kev_nuevos[:4]) + ". Detalle en la pestaña Alertas ANCI.")
         cob = ((inv.get("bitdefender") or {}).get("cobertura") or {})
         falta = [x for x in cob.get("equipos") or [] if x.get("estado") in ("desconocido", "sin_agente")]
         nuevos_sin = [x["nombre"] for x in falta if x["nombre"] not in set(base.get("sin_bd") or [])] if base.get("sin_bd") is not None else []
@@ -202,6 +208,8 @@ class Salud(threading.Thread):
             lineas.append(f"**Bitdefender:** {len(falta)} computador(es) activo(s) sin protección" + (f", {len(srvs)} servidor(es): {', '.join(srvs[:5])}" if srvs else "")
                           + (f". Nuevos desde ayer: {', '.join(nuevos_sin[:8])}" if nuevos_sin else "") + ". Detalle en Postura → Cobertura de Bitdefender.")
         lineas.append("Fuentes: todas operando." if not mal else f"⚠️ Fuentes con problemas: {', '.join(mal)}.")
+        if pendientes:
+            lineas.append(f"Esperando un permiso para empezar: {', '.join(pendientes)}.")
         hechos = [("Incidentes (crít./altos/medios/bajos)", f"{por_sev[4]} / {por_sev[3]} / {por_sev[2]} / {por_sev[1]}"),
                   ("Acciones de defensa", f"{len(ejec)} ejecutadas · {len(prop)} propuestas · {len(fall)} fallidas"),
                   ("Avisos enviados", str(len(avisos))),

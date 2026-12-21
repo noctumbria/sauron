@@ -1020,9 +1020,17 @@
         ${kpi(pend.length, "alertas que nos afectan sin cerrar (30 días)", pend.length ? "alerta" : "")}
         ${kpi(r.criticas_30d, "críticas (CVSS 9 o más) que nos afectan · 30 días", r.criticas_30d ? "alerta" : "")}
         ${kpi(r.explotadas_30d ?? "—", "que nos afectan y ya se explotan activamente (CISA KEV)", r.explotadas_30d ? "alerta" : "")}
+        ${kpi(r.kev_stack_30d ?? "—", "explotadas activamente (KEV) que tocan nuestro stack · 30 días", r.kev_stack_sin_anci ? "alerta" : "")}
         ${kpi(r.recientes_30d, "vulnerabilidades publicadas · 30 días")}
         ${kpi(r.campanas_30d, "campañas fraudulentas y de phishing · 30 días")}
       </div>
+      ${(c.kev_stack || []).length ? `<div class="panel" style="margin-top:16px"><h3>Explotadas activamente que tocan lo que tenemos <span class="muted" style="font-weight:400;font-size:12.5px">· catálogo KEV de CISA, últimos 30 días${r.kev_stack_sin_anci ? ` · ${r.kev_stack_sin_anci} sin alerta de la ANCI todavía` : ""}</span></h3>
+        <table class="t"><thead><tr><th>CVE</th><th>Producto</th><th>Nos toca</th><th>Agregada</th><th>Plazo CISA</th></tr></thead><tbody>
+        ${c.kev_stack.slice(0, 30).map((x) => `<tr><td class="mono" style="white-space:nowrap"><a href="https://nvd.nist.gov/vuln/detail/${esc(x.cve)}" target="_blank" rel="noopener noreferrer">${esc(x.cve)}</a>${x.ransomware ? ' <span class="chip s4">ransomware</span>' : ""}${x.en_anci ? "" : ' <span class="chip s3" title="La ANCI todavía no publicó una alerta con este CVE">sin alerta ANCI</span>'}</td>
+          <td><b>${esc(x.producto)}</b><div class="muted" style="font-size:12px">${esc(x.nombre)}</div>${x.accion ? `<div class="muted" style="font-size:11.5px;margin-top:2px">Qué hacer: ${esc(x.accion)}</div>` : ""}</td>
+          <td style="font-size:12px">${x.afecta.map((z) => `${esc(z.tec)} <span class="dim">(${z.n})</span>`).join(", ")}</td><td class="mono">${esc(x.agregado || "")}</td><td class="mono">${esc(x.vence || "")}</td></tr>`).join("")}
+        </tbody></table>
+        <div class="muted" style="font-size:12px;margin-top:6px">CISA agrega a este catálogo solo lo que se está explotando de verdad y fija un plazo para parchar: es una buena vara para priorizar. «Nos toca» se calcula por producto; confirmar la versión en cada equipo.</div></div>` : ""}
       <div class="dos anci-cuerpo" style="margin-top:16px">
         <div class="panel"><h3>Alertas <span style="flex:1"></span>
           <span class="seg">${[["vul", "Vulnerabilidades"], ["fraude", "Campañas"], ["todas", "Todas"]].map(([k, l]) => `<button class="${anciFiltro.tipo === k ? "on" : ""}" data-at="${k}">${l}</button>`).join("")}</span>
@@ -1218,7 +1226,7 @@
         <b>Historial de SAURON</b>
         <select class="sel" id="hDias">${[[1, "Últimas 24 h"], [7, "Últimos 7 días"], [30, "Últimos 30 días"], [90, "Últimos 90 días"]].map(([v, l]) => `<option value="${v}" ${v === hist.dias ? "selected" : ""}>${l}</option>`).join("")}</select>
         <input class="inp" id="hQ" placeholder="Buscar equipo, cuenta, IP, incidente…" value="${esc(hist.q)}" style="flex:1;min-width:220px">
-        <button class="btn peq" id="hCsvInc">⬇ Incidentes (CSV)</button><button class="btn peq" id="hCsvDef">⬇ Defensa (CSV)</button>
+<a class="btn peq" href="/informe" target="_blank" rel="noopener" title="Informe mensual para gerencia y auditoría: se imprime o se guarda como PDF">📄 Informe mensual</a>        <button class="btn peq" id="hCsvInc">⬇ Incidentes (CSV)</button><button class="btn peq" id="hCsvDef">⬇ Defensa (CSV)</button>
         <span class="muted vivo-pulso" title="Se actualiza solo cada 20 segundos">● en vivo · ${hace(hist.t)}</span>
       </div>
       <div class="kpis hist-kpis">

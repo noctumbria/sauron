@@ -28,6 +28,10 @@
     T1048: "Exfiltración por protocolo alternativo", "T1114.003": "Regla de reenvío de correo",
     "T1564.008": "Reglas para ocultar correo", T1560: "Archivar datos recolectados", T1105: "Transferencia de herramientas",
     T1190: "Explotación de aplicación expuesta", T1567: "Exfiltración por servicio web", "T1021.001": "Escritorio remoto (RDP)",
+    T1528: "Robo de token de aplicación (consentimiento ilícito)", "T1098.001": "Credenciales adicionales en la nube", "T1078.004": "Cuentas de nube",
+    "T1556.006": "Modificar la autenticación multifactor", "T1484.002": "Modificar la confianza de dominio (federación)", T1530: "Datos de almacenamiento en la nube",
+    "T1114.002": "Recolección de correo remoto", T1199: "Relación de confianza (socio)", T1556: "Modificar el proceso de autenticación",
+    T1485: "Destrucción de datos", T1486: "Cifrado de datos (ransomware)", "T1567.002": "Exfiltración a almacenamiento en la nube",
   };
   const SEV = { 1: "Baja", 2: "Media", 3: "Alta", 4: "Crítica" };
 
@@ -38,7 +42,7 @@
     horaDesde: 7, horaHasta: 21,
     fbIntentos: 8, fbVentanaMin: 10, sprayUsuarios: 5, mfaFallas: 3, exitoTrasMin: 30,
     escaneoPuertos: 15, escaneoHosts: 20, lateralEquipos: 3, exfilMB: 200, beaconMin: 8,
-    ventanaCorrelacionH: 6,
+    ventanaCorrelacionH: 6, nubeDescargas: 500, nubeBorrados: 300, nubeRenombres: 100,
     ioc: "", iocInfo: {}, nubes: [], externas: [], rutinas: [], automatizadoMin: 12, reglas: "", confiables: "", equiposAdmin: "", cuentasTrampa: "", noEnlazar: "", dominiosPropios: "", dnsInternos: "", destinosConfiables: "",
     vtActivo: false, vtPuente: "http://127.0.0.1:8765", vtTTLh: 24, vtMax: 60, vtUmbral: 3,
   };
@@ -973,7 +977,145 @@
     },
   };
 
-  const DETECTORES = [credenciales, accesos, reconocimiento, privilegios, lateral, exfiltracion, inteligencia, fuentes, virustotal, propias, senuelos];
+  // =================================================================== Nube Microsoft 365 (Entra ID, Exchange Online, SharePoint/OneDrive)
+  // Extensiones normales de oficina: un renombrado masivo hacia otra cosa es la firma del ransomware que cifra OneDrive o SharePoint
+  const RE_EXT_NORMAL = /^(docx?|xlsx?|xlsm|pptx?|pdf|txt|csv|jpe?g|png|gif|heic|mp4|mov|zip|msg|eml|dwg|xml|json|one|vsdx?|rtf|odt|ods|tmp|bak)$/i;
+  const nube = {
+    id: "nube", nombre: "Nube Microsoft 365", icono: "nube",
+    descripcion: "Consentimientos y credenciales de apps, federación, MFA desactivado, reglas de transporte, alertas de Microsoft y descargas, borrados o cifrado masivo en SharePoint y OneDrive.",
+    run(E, c) {
+      const out = [];
+      const fuera = (ts) => hora(ts) < c.horaDesde || hora(ts) >= c.horaHasta;
+      const vistosApp = new Set();
+      for (const e of E) {
+        const x = e.extra;
+        if (e.tipo === "consentimiento-app" || e.tipo === "permiso-app" || e.tipo === "credencial-app") {
+          const app = x.app || "?";
+          const k = e.tipo + "|" + app.toLowerCase() + "|" + (x.permisos || []).join(",");
+          if (vistosApp.has(k)) continue; // el mismo hecho puede llegar por el inventario y por la auditoría
+          vistosApp.add(k);
+          const riesgo = (x.riesgo && x.riesgo.length) ? x.riesgo : (x.permisos || []).filter((p) => /mail|files|sites|directory\.readwrite|readwrite\.all|full_access|rolemanagement|application\.readwrite/i.test(p));
+          let sev, tec, tac, titulo;
+          if (e.tipo === "consentimiento-app") {
+            // por la auditoría no se sabe si la app es de otra organización: con permisos de riesgo se trata como externa hasta revisarla
+            const ext = x.externa || !/inventario/.test(e.fuente);
+            sev = riesgo.length ? (ext ? (x.admin ? 4 : 3) : 2) : 1; tec = "T1528"; tac = "TA0006";
+            titulo = `Consentimiento a la app «${app}»${x.externa ? " (de otra organización)" : ""}${x.admin ? " para toda la organización" : e.usuario ? `: ${e.usuario}` : ""}`;
+          } else if (e.tipo === "permiso-app") {
+            sev = riesgo.length ? (x.externa ? 4 : 3) : 2; tec = "T1098.003"; tac = "TA0003";
+            titulo = `Permiso de aplicación otorgado a «${app}»: ${(x.permisos || []).join(", ")}`;
+          } else {
+            sev = riesgo.length ? 3 : fuera(e.ts) ? 2 : 1; tec = "T1098.001"; tac = "TA0003";
+            titulo = `Credencial nueva en la aplicación «${app}»`;
+          }
+          out.push(det({ detector: this.id, eventos: [e], tactica: tac, tecnica: tec, sev,
+            titulo, resumen: `${e.detalle}.${riesgo.length ? ` Permisos de alto riesgo: ${lista(riesgo, 6)}.` : ""} ` +
+              (e.tipo === "credencial-app" ? "Si nadie de TI la creó, alguien se dejó una puerta trasera que no pide MFA: eliminar la credencial y revisar quién la agregó." :
+                "Si nadie la reconoce, revocar el consentimiento en Entra → Aplicaciones empresariales y revisar qué leyó."),
+            entidades: [{ t: "usuario", v: e.usuario, rol: "objetivo" }, { t: "usuario", v: e.actor, rol: "origen" }, { t: "ip", v: e.srcip, rol: "origen" }] }));
+        } else if (e.tipo === "federacion") {
+          out.push(det({ detector: this.id, eventos: [e], tactica: "TA0005", tecnica: "T1484.002", sev: 4, compromiso: true,
+            titulo: `Cambio en la federación o autenticación de un dominio: ${e.actor || e.usuario}`,
+            resumen: `${e.detalle}. Con esto un atacante puede firmar sus propios inicios de sesión para cualquier cuenta (Golden SAML), sin clave ni MFA. Confirmar con TI de inmediato.`,
+            entidades: [{ t: "usuario", v: e.actor || e.usuario, rol: "origen" }, { t: "ip", v: e.srcip, rol: "origen" }] }));
+        } else if (e.tipo === "mfa-deshabilitado") {
+          out.push(det({ detector: this.id, eventos: [e], tactica: "TA0006", tecnica: "T1556.006", sev: 3,
+            titulo: `MFA desactivado o método de autenticación borrado: ${e.usuario}`,
+            resumen: `${e.detalle}${e.actor && e.actor !== e.usuario ? ` (lo hizo ${e.actor})` : ""}. Es lo que hace un atacante para registrar su propio teléfono. Confirmar con la persona.`,
+            entidades: [{ t: "usuario", v: e.usuario, rol: "objetivo" }, { t: "usuario", v: e.actor, rol: "origen" }, { t: "ip", v: e.srcip, rol: "origen" }] }));
+        } else if (e.tipo === "socio-delegado") {
+          out.push(det({ detector: this.id, eventos: [e], tactica: "TA0001", tecnica: "T1199", sev: 3, titulo: `Socio con acceso delegado agregado al tenant`,
+            resumen: `${e.detalle}. Un proveedor con acceso delegado puede administrar el tenant. Confirmar que es un proveedor contratado.`,
+            entidades: [{ t: "usuario", v: e.actor, rol: "origen" }] }));
+        } else if (e.tipo === "politica-acceso") {
+          const borra = /delete/i.test(x.operacion);
+          out.push(det({ detector: this.id, eventos: [e], tactica: "TA0005", tecnica: "T1556", sev: borra ? 3 : 2,
+            titulo: `${borra ? "Política de acceso condicional eliminada" : "Política de acceso condicional modificada"}: ${e.actor || e.usuario}`,
+            resumen: `${e.detalle}. Las políticas de acceso condicional exigen MFA y bloquean países; cambiarlas abre la puerta. Confirmar con TI.`,
+            entidades: [{ t: "usuario", v: e.actor || e.usuario, rol: "origen" }, { t: "ip", v: e.srcip, rol: "origen" }] }));
+        } else if (e.tipo === "dominio-nuevo") {
+          out.push(det({ detector: this.id, eventos: [e], tactica: "TA0003", tecnica: "T1484.002", sev: 2, titulo: `Dominio agregado o verificado en el tenant`,
+            resumen: `${e.detalle}. Confirmar que es un dominio de la empresa.`, entidades: [{ t: "usuario", v: e.actor || e.usuario, rol: "origen" }] }));
+        } else if (e.tipo === "regla-transporte") {
+          const p = x.parametros || {};
+          const dest = String(x.reenvio || "").toLowerCase();
+          const doms = uniq((dest.match(/@[\w.-]+/g) || []).map((d) => d.slice(1)));
+          const externo = doms.some((d) => !c._dominios.has(d));
+          out.push(det({ detector: this.id, eventos: [e], tactica: "TA0009", tecnica: "T1114.003", sev: externo ? 4 : 2,
+            titulo: externo ? `Regla de transporte que copia o desvía correo hacia afuera: ${lista(doms, 3)}` : `Regla de transporte creada o modificada${p.Name ? `: «${p.Name}»` : ""}`,
+            resumen: `${x.operacion}${p.Name ? ` «${p.Name}»` : ""} por ${e.actor || e.usuario}. ${externo ? "Una regla de transporte afecta a todo el correo de la empresa, no a un buzón: si TI no la creó, es exfiltración." : "Confirmar que la creó TI."}`,
+            entidades: [{ t: "usuario", v: e.actor || e.usuario, rol: "origen" }, ...doms.slice(0, 3).map((d) => ({ t: "dominio", v: d, rol: "objetivo" }))] }));
+        } else if (e.tipo === "politica-correo") {
+          const p = x.parametros || {};
+          const abre = /^on$|true/i.test(p.AutoForwardingMode || p.AutoForwardEnabled || p.ImapEnabled || p.PopEnabled || "");
+          if (!abre && !/inboundconnector/i.test(x.operacion)) continue;
+          out.push(det({ detector: this.id, eventos: [e], tactica: "TA0005", tecnica: "T1114.003", sev: abre ? 3 : 2,
+            titulo: `${/inboundconnector/i.test(x.operacion) ? "Conector de correo entrante nuevo" : "Se habilitó el reenvío automático o un protocolo heredado"}: ${e.actor || e.usuario}`,
+            resumen: `${x.operacion}${Object.keys(p).length ? " · " + Object.entries(p).slice(0, 4).map(([k, v]) => `${k}=${v}`).join(", ") : ""}. Confirmar con TI.`,
+            entidades: [{ t: "usuario", v: e.actor || e.usuario, rol: "origen" }] }));
+        } else if (e.tipo === "busqueda-correo") {
+          out.push(det({ detector: this.id, eventos: [e], tactica: "TA0009", tecnica: "T1114.002", sev: 3,
+            titulo: `Búsqueda o exportación de correo de otras personas: ${e.actor || e.usuario}`,
+            resumen: `${e.detalle}. Una búsqueda de contenido (eDiscovery) puede leer y exportar el correo de cualquier buzón. Confirmar que hay una solicitud formal (legal o auditoría).`,
+            entidades: [{ t: "usuario", v: e.actor || e.usuario, rol: "origen" }, { t: "ip", v: e.srcip, rol: "origen" }] }));
+        } else if (e.tipo === "alerta-m365") {
+          const s = String(x.severidad).toLowerCase();
+          const sev = s === "high" || s === "alta" ? 3 : s === "medium" || s === "media" ? 2 : s === "low" || s === "baja" ? 1 : 0;
+          if (!sev) continue;
+          out.push(det({ detector: this.id, eventos: [e], tactica: /forward|redirect|reenv/i.test(x.nombre) ? "TA0009" : /malware|phish/i.test(x.nombre) ? "TA0001" : "TA0040",
+            tecnica: /forward|redirect|reenv/i.test(x.nombre) ? "T1114.003" : /phish/i.test(x.nombre) ? "T1566" : "", sev,
+            titulo: `Alerta de Microsoft 365: ${x.nombre}${e.usuario ? ` (${e.usuario})` : ""}`,
+            resumen: `${e.detalle}${x.categoria ? ` · Categoría: ${x.categoria}` : ""}. Detalle en Microsoft Defender → Alertas.`,
+            entidades: [{ t: "usuario", v: e.usuario, rol: "objetivo" }, { t: "ip", v: e.srcip, rol: "origen" }] }));
+        }
+      }
+      // SharePoint / OneDrive: masivos por persona y por hora
+      const arch = E.filter((e) => e.tipo === "archivos-nube");
+      for (const r of rafagas(arch, (e) => `${e.usuario}|${e.extra.grupo}`, 3600e3)) {
+        const e0 = r.ev[0], g = e0.extra.grupo;
+        const n = r.ev.reduce((s, e) => s + (e.extra.cantidad || 1), 0);
+        const fh = r.ev.some((e) => fuera(e.ts));
+        const ips = uniq(r.ev.map((e) => e.srcip)), sitios = uniq(r.ev.flatMap((e) => e.extra.sitios || []));
+        const muestra = uniq(r.ev.flatMap((e) => e.extra.muestra || [])).slice(0, 5);
+        const ents = [{ t: "usuario", v: e0.usuario, rol: "origen" }, ...ips.slice(0, 3).map((ip) => ({ t: "ip", v: ip, rol: "origen" }))];
+        const base = `${muestra.length ? ` Ejemplos: ${lista(muestra, 4)}.` : ""}${sitios.length ? ` Sitios: ${lista(sitios, 2)}.` : ""}${ips.length ? ` Desde ${lista(ips, 3)}.` : ""}`;
+        if (g === "descarga") {
+          const umbral = fh ? c.nubeDescargas / 2 : c.nubeDescargas;
+          if (n < umbral) continue;
+          out.push(det({ detector: this.id, eventos: r.ev, tactica: "TA0009", tecnica: "T1530", sev: n >= umbral * 4 ? 4 : 3,
+            titulo: `Descarga masiva de SharePoint/OneDrive: ${e0.usuario} (${n.toLocaleString("es-CL")} archivos)`,
+            resumen: `${n.toLocaleString("es-CL")} archivos descargados o sincronizados en ${fmtDur(r.ev[r.ev.length - 1].ts - r.ev[0].ts)}${fh ? ", fuera de horario" : ""}.${base} Puede ser una sincronización nueva de OneDrive; si la persona no lo reconoce, es fuga de información.`,
+            entidades: ents }));
+        } else if (g === "borrado") {
+          if (n < c.nubeBorrados) continue;
+          out.push(det({ detector: this.id, eventos: r.ev, tactica: "TA0040", tecnica: "T1485", sev: n >= c.nubeBorrados * 4 ? 4 : 3,
+            titulo: `Borrado masivo en SharePoint/OneDrive: ${e0.usuario} (${n.toLocaleString("es-CL")} archivos)`,
+            resumen: `${n.toLocaleString("es-CL")} archivos borrados en ${fmtDur(r.ev[r.ev.length - 1].ts - r.ev[0].ts)}.${base} Se pueden recuperar desde la papelera del sitio durante 93 días.`,
+            entidades: ents }));
+        } else if (g === "renombre") {
+          const ext = {};
+          r.ev.forEach((e) => Object.entries(e.extra.extensiones || {}).forEach(([k, v]) => (ext[k] = (ext[k] || 0) + v)));
+          const raras = Object.entries(ext).filter(([k]) => !RE_EXT_NORMAL.test(k)).sort((a, b) => b[1] - a[1]);
+          const nRaras = raras.reduce((s, x) => s + x[1], 0);
+          if (n < c.nubeRenombres || nRaras < n * 0.5) continue;
+          out.push(det({ detector: this.id, eventos: r.ev, tactica: "TA0040", tecnica: "T1486", sev: 4, compromiso: true,
+            titulo: `Posible ransomware en la nube: ${e0.usuario} renombró ${n.toLocaleString("es-CL")} archivos a «.${raras[0][0]}»`,
+            resumen: `Cambio masivo de extensión (${raras.slice(0, 3).map(([k, v]) => `.${k}: ${v}`).join(", ")}) en ${fmtDur(r.ev[r.ev.length - 1].ts - r.ev[0].ts)}.${base} ` +
+              "Aislar de inmediato el equipo de la persona, cerrar su sesión en Microsoft 365 y restaurar OneDrive a una fecha anterior.",
+            entidades: ents }));
+        } else if (g === "enlace-anonimo" || g === "invitacion-externa") {
+          const dest = uniq(r.ev.flatMap((e) => e.extra.destinatarios || []));
+          out.push(det({ detector: this.id, eventos: r.ev, tactica: "TA0010", tecnica: "T1567.002", sev: n >= 20 ? 2 : 1,
+            titulo: g === "enlace-anonimo" ? `Enlaces públicos creados en SharePoint/OneDrive: ${e0.usuario} (${n})` : `Archivos compartidos con personas externas: ${e0.usuario} (${n})`,
+            resumen: `${g === "enlace-anonimo" ? "Cualquiera con el enlace puede abrir el archivo, sin iniciar sesión." : `Destinatarios: ${lista(dest, 4)}.`}${base}`,
+            entidades: ents }));
+        }
+      }
+      return out;
+    },
+  };
+
+  const DETECTORES = [credenciales, accesos, reconocimiento, privilegios, lateral, exfiltracion, inteligencia, fuentes, virustotal, propias, senuelos, nube];
 
   /** Corre todos los detectores. Descarta lo que involucra entidades confiables. */
   function detectar(eventos, cfgCruda) {

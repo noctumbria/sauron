@@ -264,6 +264,7 @@
       return /creationdate/.test(c) && /operations?/.test(c) && /auditdata/.test(c) ? 0.97 : 0;
     },
     leer(texto, archivo) {
+      if (/^\s*\[/.test(texto)) return leerM365Json(texto, archivo);
       const filas = lineas(texto);
       return csvObjetos(texto).map((o) => {
         let a = {};
@@ -289,6 +290,72 @@
       }).filter((e) => isFinite(e.ts));
     },
   };
+
+  // Registros que entrega el servicio SAURON desde la API de actividad de Office 365 (ya filtrados y resumidos)
+  const M365_FALLA_CLAVE = new Set([50126, 50053, 50034, 50056, 50064, 50055, 50057]);
+  const M365_TIPO_AAD = [
+    [/^add (eligible )?member to role/i, "rol-admin"], [/^consent to application|^add delegated permission grant/i, "consentimiento-app"],
+    [/^add app role assignment to service principal/i, "permiso-app"], [/^add service principal credentials|certificates and secrets/i, "credencial-app"],
+    [/^set domain authentication|^set federation settings/i, "federacion"], [/^add domain to company|^verify domain/i, "dominio-nuevo"],
+    [/^disable strong authentication|deleted security info/i, "mfa-deshabilitado"], [/^delete user/i, "cuenta-borrada"], [/^add user/i, "cuenta-creada"],
+    [/^add partner to company/i, "socio-delegado"], [/^reset user password/i, "clave-restablecida"], [/^add (service principal|application)\.?$/i, "app-nueva"],
+    [/conditional access policy/i, "politica-acceso"], [/^set company information/i, "tenant-cambio"],
+  ];
+  const M365_TIPO_EXO = [
+    [/inboxrule/i, "regla-correo"], [/^set-mailbox$/i, "reenvio-buzon"], [/mailboxpermission|recipientpermission|mailboxfolderpermission/i, "permiso-buzon"],
+    [/transportrule/i, "regla-transporte"], [/^new-managementroleassignment$/i, "rol-admin"], [/^new-inboundconnector$/i, "politica-correo"],
+    [/^set-remotedomain$|^set-hostedoutboundspamfilterpolicy$|^set-casmailbox$/i, "politica-correo"], [/^new-mailboxsearch$|^new-compliancesearchaction$/i, "busqueda-correo"],
+  ];
+  function leerM365Json(texto, archivo) {
+    let arr; try { arr = JSON.parse(texto); } catch (e) { return []; }
+    return arr.map((a, i) => {
+      const op = String(a.Operation || ""), w = String(a.Workload || "");
+      const ts = parseTs(String(a.CreationTime || "").replace(/(\d)$/, "$1Z"), { utc: true });
+      const params = {};
+      (a.Parameters || []).forEach((p) => (params[p.Name] = p.Value));
+      const mod = {};
+      (a.Modified || []).forEach((m) => (mod[m.n] = m.v));
+      const base = { ts, fuente: "M365", archivo, linea: i + 1, raw: JSON.stringify(a).slice(0, 4000), srcip: limpiaIP(a.ClientIP), usuario: normUsuario(a.UserId),
+        codigo: op, extra: { operacion: op, workload: w, canal: "M365", parametros: params } };
+      if (/^userlog(gedin|infailed)$/i.test(op)) {
+        const n = Number(a.ErrorNumber || 0);
+        let accion = "ok";
+        if (/failed/i.test(op)) accion = [50074, 50076, 50079, 50072].includes(n) ? "mfa-requerido" : [500121, 50158].includes(n) ? "mfa-falla" : M365_FALLA_CLAVE.has(n) ? "falla" : "info";
+        const legacy = /BAV2ROPC|python|curl|okhttp/i.test(a.UserAgent || "") || /ropc/i.test(a.RequestType || "");
+        return ev({ ...base, tipo: "auth", accion, pais: a.Pais || "", codigo: String(n || 0),
+          detalle: accion === "ok" ? `Inicio de sesión en Microsoft 365${legacy ? " con autenticación heredada" : ""}` : `${a.LogonError || "Falla"}${n ? ` (${n})` : ""}`,
+          extra: { ...base.extra, canal: "Entra ID", ua: a.UserAgent || "", legacy, solicitud: a.RequestType || "" } });
+      }
+      if (w === "AzureActiveDirectory") {
+        const t = (M365_TIPO_AAD.find(([re]) => re.test(op)) || [null, "m365"])[1];
+        const objetivo = normUsuario((a.ObjectId && /@/.test(a.ObjectId) ? a.ObjectId : (a.Target || []).find((x) => /@/.test(x || ""))) || "");
+        const permisos = String(mod["ConsentAction.Permissions"] || mod["DelegatedPermissionGrant.Scope"] || mod["AppRole.Value"] || "").match(/Scope:\s*([^,\]]+)/i);
+        return ev({ ...base, tipo: t, accion: "info", usuario: ["rol-admin", "cuenta-borrada", "cuenta-creada", "mfa-deshabilitado", "clave-restablecida"].includes(t) ? objetivo || normUsuario(a.UserId) : normUsuario(a.UserId),
+          actor: normUsuario(a.UserId), detalle: `${op.replace(/\.$/, "")}${a.ObjectId ? " · " + String(a.ObjectId).slice(0, 120) : ""}`,
+          extra: { ...base.extra, grupo: mod["Role.DisplayName"] || "", app: t.endsWith("-app") ? String(a.ObjectId || "").slice(0, 120) : "",
+            permisos: permisos ? permisos[1].trim().split(/\s+/) : [], admin: /true/i.test(mod["ConsentContext.IsAdminConsent"] || ""), modificado: mod } });
+      }
+      if (w === "Exchange") {
+        const t = (M365_TIPO_EXO.find(([re]) => re.test(op)) || [null, "m365"])[1];
+        const reenvio = params.ForwardTo || params.RedirectTo || params.ForwardAsAttachmentTo || params.ForwardingSmtpAddress || params.ForwardingAddress
+          || params.RedirectMessageTo || params.BlindCopyTo || params.CopyTo || "";
+        return ev({ ...base, tipo: t, accion: "info", usuario: normUsuario(t === "regla-correo" || t === "reenvio-buzon" ? (params.Mailbox || params.Identity || a.ObjectId || a.UserId).toString().split("\\")[0] : a.UserId),
+          actor: normUsuario(a.UserId), detalle: reenvio ? `${op}: reenvía a ${reenvio}` : `${op}${a.ObjectId ? " · " + String(a.ObjectId).slice(0, 120) : ""}`,
+          extra: { ...base.extra, reenvio: String(reenvio).replace(/^smtp:/i, "") } });
+      }
+      if (a.Grupo) {
+        return ev({ ...base, tipo: "archivos-nube", accion: "info", detalle: `${a.Cantidad} × ${op} en ${w}${a.Sitios && a.Sitios[0] ? " · " + a.Sitios[0] : ""}`,
+          extra: { ...base.extra, grupo: a.Grupo, cantidad: Number(a.Cantidad || 1), muestra: a.Muestra || [], sitios: a.Sitios || [],
+            extensiones: a.Extensiones || {}, destinatarios: a.Destinatarios || [], hasta: parseTs(String(a.Ultimo || "").replace(/(\d)$/, "$1Z"), { utc: true }) } });
+      }
+      if (/^alerttriggered$/i.test(op)) {
+        if (/securitycompliancealerts/i.test(base.usuario)) base.usuario = "";
+        return ev({ ...base, tipo: "alerta-m365", accion: "info", detalle: `${a.Name}${a.Detalle ? " · " + a.Detalle : ""}`.slice(0, 300),
+          extra: { ...base.extra, nombre: a.Name || "", severidad: a.Severity || "", categoria: a.Category || "", alertaId: a.AlertId || "" } });
+      }
+      return ev({ ...base, tipo: "m365", accion: "info", detalle: op });
+    }).filter((e) => isFinite(e.ts));
+  }
 
   // =============================================================== CEF (Bitdefender y otros)
   function partirCEF(s) {
@@ -383,7 +450,8 @@
 
   // =============================================================== Cambios de inventario (servicio SAURON)
   const TIPO_CAMBIO = { "cuenta-creada": "cuenta-creada", "cuenta-habilitada": "cuenta-habilitada", "clave-no-vence": "clave-no-vence",
-    "grupo-alta": "grupo-alta", "grupo-baja": "grupo-baja", "equipo-creado": "equipo-creado", "rol-admin": "rol-admin", "alerta-anci": "alerta-anci" };
+    "grupo-alta": "grupo-alta", "grupo-baja": "grupo-baja", "equipo-creado": "equipo-creado", "rol-admin": "rol-admin", "alerta-anci": "alerta-anci",
+    "consentimiento-app": "consentimiento-app", "permiso-app": "permiso-app", "credencial-app": "credencial-app" };
   const inventario = {
     id: "inventario", nombre: "Cambios de inventario (AD / Entra ID)", fuente: "Inventario",
     detecta: () => 0,
@@ -392,7 +460,8 @@
       return (Array.isArray(arr) ? arr : [arr]).map((o, i) => ev({
         ts: parseTs(o.TimeCreated), fuente: `${o.Origen || "AD"} (inventario)`, archivo, linea: i + 1, raw: JSON.stringify(o),
         tipo: TIPO_CAMBIO[o.Cambio] || "inventario", usuario: normUsuario(o.Cuenta), host: normHost(o.Host), detalle: o.Detalle || o.Cambio,
-        extra: { grupo: o.Grupo || "", privilegiado: !!o.Privilegiado, operacion: o.Detalle || "", origenInv: o.Origen || "AD" },
+        extra: { grupo: o.Grupo || "", privilegiado: !!o.Privilegiado, operacion: o.Detalle || "", origenInv: o.Origen || "AD",
+          app: o.App || "", permisos: o.Permisos || [], riesgo: o.Riesgo || [], externa: !!o.Externa, admin: !!o.Admin },
       })).filter((e) => isFinite(e.ts));
     },
   };

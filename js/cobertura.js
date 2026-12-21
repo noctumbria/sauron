@@ -11,6 +11,7 @@
 (function (g) {
   "use strict";
   const V = g.SAURON;
+  const PERMISO_M365 = "Permiso ActivityFeed.Read en la app de SAURON (registro de auditoría de Microsoft 365)";
 
   // técnica -> detectores propios que la emiten (ver js/detectores.js)
   const PROPIAS = {
@@ -21,6 +22,9 @@
     "T1562.002": "Cambios a la auditoría", "T1548.003": "Sudo en Linux", T1021: "Movimiento lateral", "T1021.001": "Escritorio remoto",
     "T1071.001": "Inteligencia de amenazas (C2 web)", "T1071.004": "DNS hacia dominios maliciosos", T1048: "Exfiltración", T1567: "Subidas a servicios web",
     "T1114.003": "Reglas de reenvío de correo", "T1564.008": "Reglas para ocultar correo", T1105: "Descarga de herramientas", T1190: "Explotación de servicios expuestos",
+    T1528: "Nube: consentimientos de apps", "T1098.001": "Nube: credenciales nuevas en apps", "T1098.003": "Nube: roles y permisos de aplicación",
+    "T1078.004": "Accesos anómalos en Microsoft 365", "T1556.006": "Nube: MFA desactivado", "T1484.002": "Nube: federación de dominios", T1530: "Nube: descarga masiva",
+    "T1114.002": "Nube: búsquedas de correo (eDiscovery)", T1199: "Nube: socios con acceso delegado", T1485: "Nube: borrado masivo", T1486: "Nube: cifrado masivo en OneDrive",
   };
 
   // [categoría ofensiva, técnica, nombre, eventos que la delatan, origen Sigma, EventID que deben llegar, qué hace falta si no hay datos]
@@ -66,6 +70,18 @@
     ["Reconocimiento", "T1595", "Escaneo desde internet", "FortiGate local-in", "", [], ""],
     ["Impacto", "T1490", "Borrar copias de seguridad (ransomware)", "vssadmin, wbadmin", "win:process_creation", [4688], "Auditoría de creación de procesos con línea de comandos, o Sysmon"],
     ["Impacto", "T1486", "Cifrado de datos (ransomware)", "Bitdefender + cambios masivos", "", [], ""],
+    ["Nube Microsoft 365", "T1528", "Consentimiento ilícito a una app (OAuth)", "Consentimientos y permisos de apps en Entra", "", [], ""],
+    ["Nube Microsoft 365", "T1098.001", "Credencial nueva en una aplicación (puerta trasera sin MFA)", "Credenciales de apps en Entra", "", [], ""],
+    ["Nube Microsoft 365", "T1098.003", "Rol de administrador o permiso de aplicación", "Roles de Entra y permisos de aplicación", "", [], ""],
+    ["Nube Microsoft 365", "T1078.004", "Cuenta de nube robada (otro país, viaje imposible)", "Inicios de sesión de Microsoft 365", "m365", [], PERMISO_M365],
+    ["Nube Microsoft 365", "T1621", "Bombardeo de MFA", "Fallas de MFA repetidas", "m365", [], PERMISO_M365],
+    ["Nube Microsoft 365", "T1114.003", "Reenvío de correo hacia afuera", "Reglas de buzón y reenvíos", "m365", [], PERMISO_M365],
+    ["Nube Microsoft 365", "T1564.008", "Regla que oculta correos", "Reglas de buzón", "m365", [], PERMISO_M365],
+    ["Nube Microsoft 365", "T1556.006", "Desactivar MFA o borrar métodos", "Auditoría de Entra", "m365", [], PERMISO_M365],
+    ["Nube Microsoft 365", "T1484.002", "Federación de dominio (Golden SAML)", "Auditoría de Entra", "m365", [], PERMISO_M365],
+    ["Nube Microsoft 365", "T1114.002", "Búsqueda y exportación de correo (eDiscovery)", "Auditoría de Exchange", "m365", [], PERMISO_M365],
+    ["Nube Microsoft 365", "T1530", "Descarga masiva de SharePoint/OneDrive", "Auditoría de SharePoint", "m365", [], PERMISO_M365],
+    ["Nube Microsoft 365", "T1485", "Borrado masivo en la nube", "Auditoría de SharePoint", "m365", [], PERMISO_M365],
   ];
 
   function reglasPorTecnica() {
@@ -93,6 +109,7 @@
         origenes.add(log === "security" ? "win:security" : log === "system" ? "win:system" : log.includes("powershell") ? "win:ps_script" : log.includes("defender") ? "win:windefend" : "");
       }
       if (e.fuente === "Linux") origenes.add("linux");
+      if (e.fuente === "M365") origenes.add("m365");
     }
     const vistas = new Map();
     for (const d of est.detecciones || []) if (d.tecnica) vistas.set(d.tecnica, (vistas.get(d.tecnica) || 0) + 1);

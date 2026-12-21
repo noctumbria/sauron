@@ -67,7 +67,7 @@
       const lector = V.LECTOR_POR_ID[g0.fmt];
       if (!lector) continue;
       const nombre = `En vivo · ${NOMBRES[g0.f] || g0.f}`;
-      const texto = ["windows", "inventario", "senuelo"].includes(g0.fmt) ? JSON.stringify(g0.datos) : g0.datos.join("\n");
+      const texto = ["windows", "inventario", "senuelo", "m365"].includes(g0.fmt) ? JSON.stringify(g0.datos) : g0.datos.join("\n");
       let evs = [];
       try { evs = lector.leer(texto, nombre, { anio: new Date().getFullYear() }); } catch (e) { console.error("lector", g0.fmt, e); }
       for (const e of evs) { const s = g0.seqs[e.linea - 1]; if (s) e.linea = s; }

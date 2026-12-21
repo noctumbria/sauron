@@ -50,7 +50,7 @@ import sauron_exposicion
 import sauron_salud
 import sauron_auth  # noqa: E402  (inteligencia de IP, avisos, agentes de defensa y aprendizaje)
 
-VERSION = "1.12.1"
+VERSION = "1.13.0"
 CASA = os.path.join(os.path.expanduser("~"), ".sauron")
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ORIGENES_BASE = ["https://noctumbria.github.io", "null", "http://127.0.0.1", "http://localhost"]
@@ -250,6 +250,10 @@ class Flujo:
 
 
 # ====================================================================== fuentes
+class FuentePendiente(Exception):
+    """La fuente está bien configurada pero espera algo externo (un permiso, una licencia). No es una falla."""
+
+
 class Fuente(threading.Thread):
     nombre = "fuente"
     formato = "linux"
@@ -289,6 +293,9 @@ class Fuente(threading.Thread):
                 self.estado.update(estado="ok", ultimo_ok=ahora(), error="")
                 espera_error = self.cada
                 espera = self.cada
+            except FuentePendiente as e:
+                self.estado.update(estado="pendiente", error=str(e)[:300])
+                espera = max(self.cada, 1800)
             except Exception as e:  # una fuente caída no detiene a las demás
                 self.estado.update(estado="error", error=str(e)[:300])
                 if self.srv.depurar:
@@ -1426,7 +1433,18 @@ class Entra(Fuente):
             with open(self.archivo, encoding="utf-8") as fh:
                 self.anterior = json.load(fh)
             self.srv.fichas["entra"] = self.anterior
-        self.estado["detalle"] = f"Graph · roles, cuentas e invitados (cada {int(self.cada / 60)} min). Sin licencia P1 no hay inicios de sesión."
+        self.estado["detalle"] = (f"Graph · roles, cuentas, invitados (cada {int(self.cada / 60)} min) y aplicaciones, consentimientos y credenciales "
+                                  f"(cada {int(float(self.cfg.get('apps_cada_min', 30)))} min).")
+        self.apps_cada = float(self.cfg.get("apps_cada_min", 30)) * 60
+        self.apps_t = 0
+        self.apps_archivo = os.path.join(CASA, "estado", "entra_apps.json")
+        self.apps_ant = None
+        if os.path.exists(self.apps_archivo):
+            try:
+                with open(self.apps_archivo, encoding="utf-8") as fh:
+                    self.apps_ant = json.load(fh)
+            except (OSError, ValueError):
+                self.apps_ant = None
 
     def token(self):
         if ahora() < self.tok_vence - 120:
@@ -1460,9 +1478,180 @@ class Entra(Fuente):
         os.makedirs(os.path.dirname(self.archivo), exist_ok=True)
         with open(self.archivo, "w", encoding="utf-8") as fh:
             json.dump(inv, fh)
-        self.srv.inventario["entra"] = {"resumen": self.resumen(inv), "hallazgos": self.postura(inv), "leido": inv["leido"],
+        if ahora() - self.apps_t >= self.apps_cada:
+            try:
+                cambios += self.leer_apps(inv)
+                self.apps_t = ahora()
+            except Exception as e:  # sin esto, Entra sigue entregando cuentas y roles
+                self.apps_t = ahora() - self.apps_cada + 600
+                log(f"Entra: no se pudieron leer las aplicaciones ({e})")
+        hall = self.postura(inv) + self.postura_apps(self.apps_ant)
+        self.srv.inventario["entra"] = {"resumen": {**self.resumen(inv), **self.resumen_apps(self.apps_ant)}, "hallazgos": hall, "leido": inv["leido"],
                                         "roles": [r for r in inv["roles"] if r["miembros"]]}
         return [("inventario", cambios)]
+
+    # ------------------------------------------------------------ aplicaciones (persistencia en la nube)
+    # Permisos que, en manos de una app maliciosa, dan acceso a correo, archivos o al control del tenant
+    RIESGO = {"mail.read", "mail.readwrite", "mail.send", "mail.readbasic.all", "mailboxsettings.readwrite", "files.read.all", "files.readwrite.all",
+              "sites.read.all", "sites.readwrite.all", "sites.fullcontrol.all", "sites.manage.all", "directory.readwrite.all", "directory.accessasuser.all",
+              "user.readwrite.all", "application.readwrite.all", "approleassignment.readwrite.all", "rolemanagement.readwrite.directory",
+              "domain.readwrite.all", "full_access_as_app", "ews.accessasuser.all", "exchange.manageasapp", "chat.read.all", "chat.readwrite.all",
+              "channelmessage.read.all", "notes.readwrite.all", "policy.readwrite.conditionalaccess", "userauthenticationmethod.readwrite.all",
+              "group.readwrite.all", "groupmember.readwrite.all", "mail.read.shared", "mail.readwrite.shared", "mail.send.shared", "imap.accessasuser.all",
+              "pop.accessasuser.all", "smtp.send", "files.readwrite", "mail.readwrite.all"}
+    MICROSOFT = {"f8cdef31-a31e-4b4a-93e4-5f571e91255a", "72f988bf-86f1-41af-91ab-2d7cd011db47", "cdc5aeea-15c5-4db6-b079-fcadd2505dc2"}
+    RECURSOS = {"00000003-0000-0000-c000-000000000000": "Microsoft Graph", "00000002-0000-0ff1-ce00-000000000000": "Exchange Online",
+                "00000003-0000-0ff1-ce00-000000000000": "SharePoint Online"}
+
+    def leer_apps(self, inv):
+        sps = self.todo("/servicePrincipals?$select=id,appId,displayName,appOwnerOrganizationId,servicePrincipalType,accountEnabled,passwordCredentials,keyCredentials&$top=999")
+        apps = self.todo("/applications?$select=id,appId,displayName,passwordCredentials,keyCredentials&$top=999")
+        grants = self.todo("/oauth2PermissionGrants?$top=999")
+        upn = {u["id"]: u["upn"] for u in inv["usuarios"]}
+        mio = self.tenant.lower()
+        sp = {}
+        for x in sps:
+            dueno = (x.get("appOwnerOrganizationId") or "").lower()
+            sp[x["id"]] = {"n": x.get("displayName") or x.get("appId"), "app": x.get("appId"), "ext": bool(dueno) and dueno != mio and dueno not in self.MICROSOFT,
+                           "ms": dueno in self.MICROSOFT, "on": x.get("accountEnabled", True)}
+        g = {}
+        for x in grants:
+            k = f"{x['clientId']}|{x['consentType']}|{x.get('principalId') or '*'}|{x['resourceId']}"
+            g[k] = sorted(set((x.get("scope") or "").split()))
+        # permisos de aplicación (sin usuario): los más peligrosos; se leen desde el recurso (Graph, Exchange, SharePoint)
+        ra = {}
+        for app_id, rnom in self.RECURSOS.items():
+            try:
+                r = self.todo(f"/servicePrincipals(appId='{app_id}')/appRoleAssignedTo?$top=999")
+                d = json.loads(urllib.request.urlopen(urllib.request.Request(
+                    f"https://graph.microsoft.com/v1.0/servicePrincipals(appId='{app_id}')?$select=appRoles",
+                    headers={"Authorization": "Bearer " + self.token()}), timeout=60).read())
+            except Exception:
+                continue
+            val = {a["id"]: a.get("value") or a.get("displayName") for a in d.get("appRoles") or []}
+            for a in r:
+                if a.get("principalType") != "ServicePrincipal":
+                    continue
+                ra[f"{a['principalId']}|{a['appRoleId']}"] = {"sp": a["principalId"], "perm": val.get(a["appRoleId"], a["appRoleId"]), "res": rnom}
+        cr = {}
+        for x, tipo_obj in [(a, "app") for a in apps] + [(a, "sp") for a in sps]:
+            for c in (x.get("passwordCredentials") or []) + (x.get("keyCredentials") or []):
+                cr[f"{x['id']}|{c.get('keyId')}"] = {"app": x.get("displayName") or x.get("appId"), "appId": x.get("appId"), "obj": tipo_obj,
+                                                    "tipo": "certificado" if "usage" in c or "type" in c else "secreto",
+                                                    "ini": c.get("startDateTime"), "fin": c.get("endDateTime"), "nota": c.get("displayName") or ""}
+        nuevo = {"sp": sp, "grants": g, "roles_app": ra, "creds": cr, "leido": ahora()}
+        cambios = self.comparar_apps(self.apps_ant, nuevo, upn) if self.apps_ant else []
+        self.apps_ant = nuevo
+        os.makedirs(os.path.dirname(self.apps_archivo), exist_ok=True)
+        with open(self.apps_archivo, "w", encoding="utf-8") as fh:
+            json.dump(nuevo, fh)
+        return cambios
+
+    def _riesgo(self, permisos):
+        return sorted(p for p in permisos if p.lower() in self.RIESGO)
+
+    def comparar_apps(self, a, b, upn):
+        t = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+        out = []
+        nombre = lambda i: (b["sp"].get(i) or a["sp"].get(i) or {}).get("n") or i  # noqa: E731
+        ext = lambda i: bool((b["sp"].get(i) or {}).get("ext"))  # noqa: E731
+        app_de = {v.get("appId"): v.get("app") for v in b["creds"].values()}
+        for k, sc in b["grants"].items():
+            antes = set(a["grants"].get(k) or [])
+            nuevos = [x for x in sc if x not in antes]
+            if not nuevos:
+                continue
+            cli, tipo, prin, res = k.split("|")
+            quien = "toda la organización" if tipo == "AllPrincipals" else upn.get(prin, prin)
+            rg = self._riesgo(nuevos)
+            out.append({"Origen": "Entra ID", "Cambio": "consentimiento-app", "TimeCreated": t, "Cuenta": "" if tipo == "AllPrincipals" else quien,
+                        "App": nombre(cli), "Permisos": nuevos[:40], "Riesgo": rg, "Externa": ext(cli), "Admin": tipo == "AllPrincipals",
+                        "Detalle": f"«{nombre(cli)}»{' (de otra organización)' if ext(cli) else ''} recibió acceso delegado de {quien} a {nombre(res)}: {', '.join(nuevos[:12])}"})
+        for k, r in b["roles_app"].items():
+            if k in a["roles_app"]:
+                continue
+            rg = self._riesgo([r["perm"]])
+            out.append({"Origen": "Entra ID", "Cambio": "permiso-app", "TimeCreated": t, "Cuenta": "", "App": nombre(r["sp"]), "Permisos": [r["perm"]],
+                        "Riesgo": rg, "Externa": ext(r["sp"]), "Admin": True,
+                        "Detalle": f"«{nombre(r['sp'])}»{' (de otra organización)' if ext(r['sp']) else ''} recibió el permiso de aplicación {r['perm']} sobre {r['res']} (actúa sin usuario, sobre todo el tenant)"})
+        for k, c in b["creds"].items():
+            if k in a["creds"]:
+                continue
+            anios = None
+            try:
+                anios = round((_iso_epoch(c["fin"]) - _iso_epoch(c["ini"])) / (365.25 * 86400), 1)
+            except Exception:
+                pass
+            # permisos de aplicación que ya tiene esa app: una credencial nueva en una app poderosa es la persistencia clásica
+            sp_ids = [i for i, v in b["sp"].items() if v.get("app") == c.get("appId")]
+            poder = sorted({r["perm"] for r in b["roles_app"].values() if r["sp"] in sp_ids})
+            det = f"Nuevo {c['tipo']} en la aplicación «{c['app']}»"
+            if c.get("nota"):
+                det += f" ({c['nota']})"
+            if anios:
+                det += f", válido por {anios} años"
+            if poder:
+                det += ". La app tiene permisos de aplicación: " + ", ".join(poder[:6])
+            out.append({"Origen": "Entra ID", "Cambio": "credencial-app", "TimeCreated": t, "Cuenta": "", "App": c["app"], "Permisos": poder[:20],
+                        "Riesgo": self._riesgo(poder), "Externa": False, "Admin": True, "Detalle": det})
+        return out
+
+    def resumen_apps(self, x):
+        if not x:
+            return {}
+        ext = [v for v in x["sp"].values() if v.get("ext")]
+        poder = {r["sp"] for r in x["roles_app"].values() if self._riesgo([r["perm"]])}
+        return {"apps_empresariales": len(x["sp"]), "apps_externas": len(ext), "apps_con_permisos_riesgosos": len(poder),
+                "consentimientos": len(x["grants"])}
+
+    def postura_apps(self, x):
+        if not x:
+            return []
+        hall = []
+        sp = x["sp"]
+        por_sp = collections.defaultdict(set)
+        for r in x["roles_app"].values():
+            if self._riesgo([r["perm"]]) and not (sp.get(r["sp"]) or {}).get("ms"):
+                por_sp[r["sp"]].add(f"{r['perm']} ({r['res']})")
+        if por_sp:
+            objs = sorted(f"{(sp.get(i) or {}).get('n', i)}{' [externa]' if (sp.get(i) or {}).get('ext') else ''}: {', '.join(sorted(p))}" for i, p in por_sp.items())
+            hall.append({"origen": "Entra ID", "sev": 3 if any((sp.get(i) or {}).get("ext") for i in por_sp) else 2,
+                         "titulo": f"{len(por_sp)} aplicación(es) con permisos de aplicación de alto riesgo",
+                         "detalle": "Pueden leer correo, archivos o cambiar el directorio de toda la organización sin que nadie inicie sesión. "
+                                    "Si a una de ellas le roban la credencial, el atacante entra sin MFA.",
+                         "objetos": objs[:300], "n": len(por_sp),
+                         "accion": "Confirmar que cada una se usa y la necesita; quitar permisos sobrantes y preferir certificados con vencimiento corto."})
+        g_ext = collections.defaultdict(set)
+        for k, sc in x["grants"].items():
+            cli, tipo = k.split("|")[:2]
+            v = sp.get(cli) or {}
+            rg = self._riesgo(sc)
+            if v.get("ext") and rg:
+                g_ext[cli].update(rg)
+        if g_ext:
+            hall.append({"origen": "Entra ID", "sev": 2, "titulo": f"{len(g_ext)} app(s) de otras organizaciones con acceso delegado a correo o archivos",
+                         "detalle": "Alguien les dio consentimiento. Es la vía del «consentimiento ilícito»: una app falsa pide leer el correo y la persona acepta.",
+                         "objetos": sorted(f"{(sp.get(i) or {}).get('n', i)}: {', '.join(sorted(p)[:6])}" for i, p in g_ext.items())[:300], "n": len(g_ext),
+                         "accion": "Revisar en Entra → Aplicaciones empresariales; bloquear el consentimiento de usuarios a apps no verificadas."})
+        largos, vencidos = [], []
+        for c in x["creds"].values():
+            try:
+                fin, ini = _iso_epoch(c["fin"]), _iso_epoch(c["ini"])
+            except Exception:
+                continue
+            if fin - ini > 2.1 * 365.25 * 86400 and fin > ahora():
+                largos.append(f"{c['app']} ({c['tipo']}, vence {str(c['fin'])[:10]})")
+            if 0 < fin - ahora() < 30 * 86400:
+                vencidos.append(f"{c['app']} ({c['tipo']}, vence {str(c['fin'])[:10]})")
+        if largos:
+            hall.append({"origen": "Entra ID", "sev": 1, "titulo": f"{len(largos)} credencial(es) de aplicación con vigencia de más de 2 años",
+                         "detalle": "Un secreto robado sirve hasta que vence.", "objetos": sorted(largos)[:300], "n": len(largos),
+                         "accion": "Rotarlas con vigencia de 6 a 12 meses."})
+        if vencidos:
+            hall.append({"origen": "Entra ID", "sev": 1, "titulo": f"{len(vencidos)} credencial(es) de aplicación vencen en menos de 30 días",
+                         "detalle": "Si vencen, la integración que las usa deja de funcionar.", "objetos": sorted(vencidos)[:300], "n": len(vencidos),
+                         "accion": "Renovarlas antes del vencimiento."})
+        return hall
 
     @staticmethod
     def resumen(inv):
@@ -1502,6 +1691,241 @@ class Entra(Fuente):
                     cambios.append({"Origen": "Entra ID", "Cambio": "rol-admin", "TimeCreated": t, "Cuenta": m, "Grupo": r["nombre"], "Privilegiado": True,
                                     "Detalle": f"Asignado el rol «{r['nombre']}»"})
         return cambios
+
+
+# ---------------------------------------------------------------------- Microsoft 365 (registro de auditoría unificado)
+def _ip_sin_puerto(v):
+    v = str(v or "").strip()
+    if v.startswith("[") and "]" in v:
+        return v[1:v.index("]")]
+    if v.count(":") == 1:
+        return v.split(":")[0]
+    return v
+
+
+class Microsoft365(Fuente):
+    """Office 365 Management Activity API: inicios de sesión en la nube, reglas y reenvíos de buzones, permisos, consentimientos,
+    roles, alertas de Microsoft y descargas o borrados masivos en SharePoint y OneDrive. Funciona con E3 (no necesita Entra P1).
+    Necesita el permiso de aplicación ActivityFeed.Read (Office 365 Management APIs) en la app de SAURON; sin él queda «pendiente»."""
+    nombre = "Microsoft 365"
+    TIPOS = ("Audit.AzureActiveDirectory", "Audit.Exchange", "Audit.SharePoint", "Audit.General")
+    # Exchange: solo lo que cambia quién recibe o ve el correo
+    OPS_EXO = {"new-inboxrule", "set-inboxrule", "updateinboxrules", "set-mailbox", "add-mailboxpermission", "add-recipientpermission",
+               "add-mailboxfolderpermission", "new-transportrule", "set-transportrule", "new-managementroleassignment", "new-inboundconnector",
+               "set-remotedomain", "set-hostedoutboundspamfilterpolicy", "new-mailboxsearch", "new-compliancesearchaction", "set-casmailbox"}
+    # Entra (por la API de actividad): inicios de sesión + cambios de identidad que importan
+    RE_AAD = re.compile(r"^(userloggedin|userloginfailed|add member to role|add eligible member to role|consent to application|add delegated permission grant|"
+                        r"add app role assignment to service principal|add service principal credentials|update application.*certificates and secrets|"
+                        r"set domain authentication|set federation settings on domain|add domain to company|verify domain|disable strong authentication|"
+                        r"user deleted security info|admin deleted security info|delete user|add user|add partner to company|reset user password|"
+                        r"add service principal|add application|update stsrefreshtokenvalidfrom timestamp|set company information|"
+                        r"update conditional access policy|delete conditional access policy|add conditional access policy)\.?$", re.I)
+    # SharePoint/OneDrive: se agregan por persona y operación (un usuario que baja 3.000 archivos es una fila, no 3.000)
+    OPS_SPO = {"filedownloaded": "descarga", "filesyncdownloadedfull": "descarga", "filedeleted": "borrado", "filerecycled": "borrado",
+               "filedeletedfirststagerecyclebin": "borrado", "filedeletedsecondstagerecyclebin": "borrado", "filerenamed": "renombre",
+               "anonymouslinkcreated": "enlace-anonimo", "anonymouslinkupdated": "enlace-anonimo", "sharinginvitationcreated": "invitacion-externa",
+               "addedtosecurelink": "invitacion-externa"}
+
+    def preparar(self):
+        self.cada = float(self.cfg.get("cada_min", 5)) * 60
+        p = self.cfg.get("prefijo", "SAURON_GRAPH")
+        sec = lambda k: self.srv.secretos.obtener({"dotenv": self.cfg["env"], "clave": f"{p}_{k}"})  # noqa: E731
+        self.tenant, self.cliente, self.secreto = sec("TENANT_ID"), sec("CLIENT_ID"), sec("CLIENT_SECRET")
+        if not all([self.tenant, self.cliente, self.secreto]):
+            raise RuntimeError(f"faltan claves {p}_* en el .env")
+        self.tok, self.tok_vence = None, 0
+        self.base = f"https://manage.office.com/api/v1.0/{self.tenant}/activity/feed"
+        self.archivo = os.path.join(CASA, "estado", "m365.json")
+        self.marca, self.vistos, self.suscritos = {}, {}, set()
+        try:
+            with open(self.archivo, encoding="utf-8") as fh:
+                g = json.load(fh)
+            self.marca, self.vistos = g.get("marca") or {}, g.get("vistos") or {}
+        except (OSError, ValueError):
+            pass
+        self.resumen = collections.Counter()
+        self.estado["detalle"] = ("Registro de auditoría unificado (Office 365 Management API): inicios de sesión, buzones, consentimientos, roles, "
+                                  "alertas de Microsoft y SharePoint/OneDrive. Microsoft publica cada registro con 30 min a 12 h de atraso.")
+
+    def token(self):
+        if ahora() < self.tok_vence - 120:
+            return self.tok
+        d = urllib.parse.urlencode({"grant_type": "client_credentials", "client_id": self.cliente, "client_secret": self.secreto,
+                                    "scope": "https://manage.office.com/.default"}).encode()
+        with urllib.request.urlopen(urllib.request.Request(f"https://login.microsoftonline.com/{self.tenant}/oauth2/v2.0/token", data=d), timeout=30) as x:
+            j = json.load(x)
+        roles = []
+        try:
+            roles = json.loads(base64.urlsafe_b64decode(j["access_token"].split(".")[1] + "==")).get("roles") or []
+        except Exception:
+            pass
+        if "ActivityFeed.Read" not in roles:
+            raise FuentePendiente("Falta el permiso de aplicación ActivityFeed.Read (Office 365 Management APIs) en la app de SAURON. "
+                                  "Cuando TI lo otorgue, esta fuente se activa sola.")
+        self.tok, self.tok_vence = j["access_token"], ahora() + int(j.get("expires_in", 3600))
+        return self.tok
+
+    def pedir(self, url, metodo="GET"):
+        r = urllib.request.Request(url, method=metodo, data=b"" if metodo == "POST" else None,
+                                   headers={"Authorization": "Bearer " + self.token(), "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(r, timeout=90) as x:
+                cuerpo = x.read()
+                return (json.loads(cuerpo) if cuerpo else None), x.headers.get("NextPageUri")
+        except urllib.error.HTTPError as e:
+            txt = e.read()[:400].decode("utf-8", "replace")
+            if e.code in (401, 403):
+                raise FuentePendiente(f"Microsoft rechazó la lectura ({e.code}): {txt[:200]}")
+            if e.code == 400 and "AF20022" in txt:  # la suscripción todavía no existe
+                return {"__sin_suscripcion": True}, None
+            raise RuntimeError(f"HTTP {e.code}: {txt[:200]}")
+
+    def suscribir(self, tipo):
+        if tipo in self.suscritos:
+            return
+        try:
+            self.pedir(f"{self.base}/subscriptions/start?contentType={tipo}", "POST")
+        except RuntimeError as e:
+            if "AF20024" not in str(e):  # AF20024 = ya estaba activa
+                raise
+        self.suscritos.add(tipo)
+
+    def ciclo(self):
+        self.token()
+        fin = ahora()
+        registros = []
+        for tipo in self.TIPOS:
+            self.suscribir(tipo)
+            desde = max(float(self.marca.get(tipo) or 0), fin - 24 * 3600 + 120)  # la API acepta hasta 24 h por consulta
+            url = (f"{self.base}/subscriptions/content?contentType={tipo}"
+                   f"&startTime={time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(desde))}&endTime={time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(fin))}")
+            blobs = []
+            while url:
+                lista, url = self.pedir(url)
+                if isinstance(lista, dict) and lista.get("__sin_suscripcion"):
+                    self.suscritos.discard(tipo)
+                    break
+                blobs += lista or []
+            for b in blobs:
+                cid = b.get("contentId")
+                if not cid or cid in self.vistos:
+                    continue
+                datos, _ = self.pedir(b["contentUri"])
+                self.vistos[cid] = ahora()
+                registros += self.filtrar(tipo, datos or [])
+            # Microsoft puede publicar tarde contenido de horas anteriores: la marca retrocede 12 h y lo ya visto se omite por contentId
+            self.marca[tipo] = max(float(self.marca.get(tipo) or 0), fin - 12 * 3600)
+        limite = ahora() - 8 * 86400
+        self.vistos = {k: v for k, v in self.vistos.items() if v >= limite}
+        os.makedirs(os.path.dirname(self.archivo), exist_ok=True)
+        with open(self.archivo, "w", encoding="utf-8") as fh:
+            json.dump({"marca": self.marca, "vistos": self.vistos}, fh)
+        for r in registros:
+            self.resumen[r.get("_tipo", "otro")] += 1
+        self.srv.inventario["m365"] = {"leido": ahora(), "por_tipo": dict(self.resumen)}
+        return [("m365", [{k: v for k, v in r.items() if k != "_tipo"} for r in registros])] if registros else []
+
+    def _pais(self, ip):
+        intel = getattr(self.srv, "intel", None)
+        if not intel or not ip or not ip_publica(ip):
+            return ""
+        try:
+            d = intel._rango(ip)
+            if d is None and self._rdap_restantes > 0:
+                self._rdap_restantes -= 1
+                d = intel._rdap(ip)
+            return (d or {}).get("pais", "")
+        except Exception:
+            return ""
+
+    def filtrar(self, tipo, datos):
+        out, agg = [], {}
+        self._rdap_restantes = 40
+        for a in datos:
+            op = str(a.get("Operation") or "")
+            opl = op.lower().rstrip(".")
+            ip = _ip_sin_puerto(a.get("ClientIP") or a.get("ActorIpAddress") or a.get("ClientIPAddress"))
+            base = {"CreationTime": a.get("CreationTime"), "Operation": op, "UserId": a.get("UserId"), "ClientIP": ip,
+                    "Workload": a.get("Workload"), "ObjectId": str(a.get("ObjectId") or "")[:300]}
+            if tipo == "Audit.AzureActiveDirectory":
+                if not self.RE_AAD.match(op):
+                    continue
+                ext = {p.get("Name"): p.get("Value") for p in a.get("ExtendedProperties") or [] if isinstance(p, dict)}
+                base.update({"ErrorNumber": a.get("ErrorNumber"), "LogonError": a.get("LogonError"), "UserAgent": ext.get("UserAgent", "")[:200],
+                             "RequestType": ext.get("RequestType", ""), "ResultStatusDetail": ext.get("ResultStatusDetail", ""),
+                             "Target": [t.get("ID") for t in a.get("Target") or [] if isinstance(t, dict)][:6],
+                             "Modified": [{"n": m.get("Name"), "v": str(m.get("NewValue") or "")[:400]} for m in a.get("ModifiedProperties") or [] if isinstance(m, dict)][:12],
+                             "Actor": [x.get("ID") for x in a.get("Actor") or [] if isinstance(x, dict)][:4]})
+                if opl in ("userloggedin", "userloginfailed"):
+                    base["Pais"] = self._pais(ip)
+                base["_tipo"] = "inicio de sesión" if opl.startswith("userlog") else "identidad"
+                out.append(base)
+            elif tipo == "Audit.Exchange":
+                if opl not in self.OPS_EXO:
+                    continue
+                params = {p.get("Name"): p.get("Value") for p in a.get("Parameters") or [] if isinstance(p, dict)}
+                if opl == "updateinboxrules":  # reglas creadas desde Outlook: vienen en OperationProperties
+                    props = {p.get("Name"): p.get("Value") for p in a.get("OperationProperties") or [] if isinstance(p, dict)}
+                    acc = str(props.get("RuleActions") or "")
+                    params["Name"] = props.get("RuleName") or ""
+                    correos = re.findall(r"[\w.+-]+@[\w-]+\.[\w.-]+", acc)
+                    if re.search(r"forward|redirect", acc, re.I) and correos:
+                        params["ForwardTo"] = ";".join(sorted(set(correos)))[:300]
+                    if re.search(r"delete", acc, re.I):
+                        params["DeleteMessage"] = "True"
+                    if re.search(r"markasread", acc, re.I):
+                        params["MarkAsRead"] = "True"
+                    m = re.search(r'"?FolderName"?\s*[:=]\s*"?([^",}]+)', acc)
+                    if m:
+                        params["MoveToFolder"] = m.group(1)
+                if opl == "set-mailbox" and not any(k in params for k in ("ForwardingSmtpAddress", "ForwardingAddress", "DeliverToMailboxAndForward")):
+                    continue
+                base.update({"Parameters": [{"Name": k, "Value": str(v)[:500]} for k, v in params.items()][:30], "_tipo": "correo"})
+                out.append(base)
+            elif tipo == "Audit.SharePoint":
+                g = self.OPS_SPO.get(opl)
+                if not g:
+                    continue
+                if g == "invitacion-externa" and "#ext#" not in str(a.get("TargetUserOrGroupName") or "").lower() and "@" not in str(a.get("TargetUserOrGroupName") or ""):
+                    continue
+                k = (a.get("UserId"), g, ip)
+                x = agg.get(k)
+                if not x:
+                    x = agg[k] = {**base, "Operation": op, "Grupo": g, "Cantidad": 0, "Muestra": [], "Sitios": [], "Extensiones": collections.Counter(),
+                                  "Ultimo": a.get("CreationTime"), "_tipo": "archivos"}
+                x["Cantidad"] += 1
+                x["Ultimo"] = max(str(x["Ultimo"] or ""), str(a.get("CreationTime") or ""))
+                nombre = a.get("DestinationFileName") or a.get("SourceFileName") or ""
+                if nombre and len(x["Muestra"]) < 6:
+                    x["Muestra"].append(nombre[:120])
+                sitio = a.get("SiteUrl") or ""
+                if sitio and sitio not in x["Sitios"] and len(x["Sitios"]) < 4:
+                    x["Sitios"].append(sitio[:160])
+                ext = (a.get("DestinationFileExtension") if g == "renombre" else a.get("SourceFileExtension")) or ""
+                if ext:
+                    x["Extensiones"][str(ext).lower()[:20]] += 1
+                if g == "invitacion-externa":
+                    x.setdefault("Destinatarios", [])
+                    d = str(a.get("TargetUserOrGroupName") or "")[:120]
+                    if d and d not in x["Destinatarios"] and len(x["Destinatarios"]) < 10:
+                        x["Destinatarios"].append(d)
+            elif tipo == "Audit.General":
+                if opl != "alerttriggered":
+                    continue
+                data = {}
+                try:
+                    data = json.loads(a.get("Data") or "{}")
+                except ValueError:
+                    pass
+                base.update({"Name": a.get("Name") or data.get("an") or "", "Severity": a.get("Severity") or data.get("sev") or "",
+                             "Category": a.get("Category") or "", "AlertId": a.get("AlertId") or "", "Status": a.get("Status") or "",
+                             "UserId": data.get("f3u") or a.get("UserId"),
+                             "Detalle": (a.get("Comments") or data.get("ad") or "")[:400], "_tipo": "alerta de Microsoft"})
+                out.append(base)
+        for x in agg.values():
+            x["Extensiones"] = dict(x["Extensiones"].most_common(6))
+            out.append(x)
+        return out
 
 
 # ---------------------------------------------------------------------- Syslog entrante (opcional)
@@ -1805,6 +2229,8 @@ class Csirt(Fuente):
             with open(self.kev_archivo, encoding="utf-8") as fh:
                 d = json.load(fh)
             self.kev, self.kev_t = d.get("cves", {}), d.get("leido", 0)
+            if self.kev and not any("n" in v for v in self.kev.values()):
+                self.kev_t = 0  # catálogo guardado por una versión anterior, sin el detalle de las recientes: se vuelve a leer
         self.publicar()
         self.estado["detalle"] = f"Alertas públicas del CSIRT Nacional, cruzadas con el inventario y con el catálogo KEV de CISA (cada {int(self.cada_rss / 60)} min)"
 
@@ -1881,8 +2307,16 @@ class Csirt(Fuente):
                                        headers={"User-Agent": f"SAURON/{VERSION}"})
             with urllib.request.urlopen(r, timeout=60) as x:
                 d = json.load(x)
-            self.kev = {v["cveID"]: {"f": v.get("dateAdded"), "r": v.get("knownRansomwareCampaignUse") == "Known", "p": f"{v.get('vendorProject', '')} {v.get('product', '')}".strip()}
-                        for v in d.get("vulnerabilities") or [] if v.get("cveID")}
+            reciente = time.strftime("%Y-%m-%d", time.localtime(ahora() - 120 * 86400))
+            self.kev = {}
+            for v in d.get("vulnerabilities") or []:
+                if not v.get("cveID"):
+                    continue
+                x = {"f": v.get("dateAdded"), "r": v.get("knownRansomwareCampaignUse") == "Known", "p": f"{v.get('vendorProject', '')} {v.get('product', '')}".strip()}
+                if (v.get("dateAdded") or "") >= reciente:  # de las recientes se guarda el detalle para mostrarlas
+                    x.update({"n": (v.get("vulnerabilityName") or "")[:200], "d": v.get("dueDate") or "", "a": (v.get("requiredAction") or "")[:300],
+                              "s": (v.get("shortDescription") or "")[:400]})
+                self.kev[v["cveID"]] = x
             self.kev_t = ahora()
             with open(self.kev_archivo, "w", encoding="utf-8") as fh:
                 json.dump({"leido": self.kev_t, "cves": self.kev}, fh)
@@ -2028,13 +2462,39 @@ class Csirt(Fuente):
                           "etiquetas": (a.get("etiquetas") or a.get("categorias") or [])[:20]})
         vul = [a for a in lista if a["tipo"] == "Vulnerabilidad"]
         rec = [a for a in vul if ahora() - (a["ts"] or 0) < 30 * 86400]
+        # Explotadas activamente (CISA KEV) en los últimos 30 días que tocan lo que tenemos, aunque la ANCI no haya publicado alerta
+        en_anci = {c["id"] for a in lista for c in a.get("cves") or []}
+        desde = time.strftime("%Y-%m-%d", time.localtime(ahora() - 30 * 86400))
+        kev_stack = []
+        for cve, v in self.kev.items():
+            if (v.get("f") or "") < desde:
+                continue
+            texto = f"{v.get('p', '')} {v.get('n', '')}"
+            calza = []
+            for t in tec:
+                try:
+                    if t.get("excl") and re.search(t["excl"], texto, re.I):
+                        continue
+                    if t.get("solo_titulo") and not re.search(t["solo_titulo"], texto, re.I):
+                        continue
+                    if re.search(t["re"], texto.lower(), re.I):
+                        calza.append({"tec": t["tec"], "nivel": t["nivel"], "n": len(t["activos"]), "activos": t["activos"][:25]})
+                except re.error:
+                    pass
+            if any(x["nivel"] == "específico" for x in calza):
+                calza = [x for x in calza if x["tec"] != "Windows"]
+            if calza:
+                kev_stack.append({"cve": cve, "producto": v.get("p", ""), "nombre": v.get("n", ""), "agregado": v.get("f"), "vence": v.get("d", ""),
+                                  "accion": v.get("a", ""), "descripcion": v.get("s", ""), "ransomware": v.get("r", False), "afecta": calza, "en_anci": cve in en_anci})
+        kev_stack.sort(key=lambda x: x["agregado"] or "", reverse=True)
         self.srv.inventario["csirt"] = {
-            "leido": ahora(), "alertas": lista,
+            "leido": ahora(), "alertas": lista, "kev_stack": kev_stack[:80],
             "tecnologias": [{"tec": t["tec"], "nivel": t["nivel"], "n": len(t["activos"])} for t in tec],
             "fortios": (self.srv.fichas.get("fortigate_version") or {}).get("version"),
             "resumen": {"total": len(lista), "vulnerabilidades": len(vul), "recientes_30d": len(rec),
                         "nos_afectan_30d": sum(1 for a in rec if a["afecta"]), "criticas_30d": sum(1 for a in rec if a["afecta"] and (a["cvss"] or 0) >= 9),
                         "explotadas_30d": sum(1 for a in rec if a["afecta"] and a["kev"]), "kev_leido": self.kev_t or None,
+                        "kev_stack_30d": len(kev_stack), "kev_stack_sin_anci": sum(1 for x in kev_stack if not x["en_anci"]),
                         "campanas_30d": sum(1 for a in lista if a["tipo"] != "Vulnerabilidad" and ahora() - (a["ts"] or 0) < 30 * 86400)}}
 
 
@@ -2341,7 +2801,7 @@ class Senuelos(Fuente):
 
 
 # ====================================================================== servicio y API HTTP
-FUENTES = {"fortigate": FortiGate, "dc": Controladores, "ad": ActiveDirectory, "linux": Linux, "bitdefender": Bitdefender, "entra": Entra, "syslog": Syslog, "csirt": Csirt, "senuelos": Senuelos}
+FUENTES = {"fortigate": FortiGate, "dc": Controladores, "ad": ActiveDirectory, "linux": Linux, "bitdefender": Bitdefender, "entra": Entra, "m365": Microsoft365, "syslog": Syslog, "csirt": Csirt, "senuelos": Senuelos}
 
 
 class Servicio:
@@ -2575,6 +3035,12 @@ def crear_manejador(srv, origenes, hosts=("127.0.0.1", "localhost")):
             partes = [urllib.parse.unquote(x) for x in u.path.strip("/").split("/")]
             if partes and partes[0] == "api":
                 partes = partes[1:]
+            if partes == ["informe"]:  # informe mensual listo para imprimir o guardar como PDF
+                mes = (q.get("mes") or [""])[0]
+                if mes and not re.fullmatch(r"20\d\d-(0[1-9]|1[0-2])", mes):
+                    return self._json(400, {"error": "mes inválido (AAAA-MM)"}, o)
+                import sauron_informe
+                return self._enviar(200, sauron_informe.generar(srv, mes or None, VERSION).encode("utf-8"), "text/html; charset=utf-8", o)
             if partes == ["estado"]:
                 return self._json(200, srv.estado(), o)
             if partes == ["vivo"]:
