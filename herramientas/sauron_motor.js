@@ -52,7 +52,7 @@ async function analizar() {
   for (const [ip, d] of Object.entries(nombres.ips || {})) { const h = V.normHost(d.n); if (h) ipHost[ip] = h; }
   Object.assign(ipHost, enr.ipHost);
   const p = ctx.consola || {};
-  const r = V.detectar(eventos, { noEnlazar: p.noEnlazar || "", dnsInternos: p.dnsInternos || "", destinosConfiables: p.destinosConfiables || "", equiposAdmin: p.equiposAdmin || "", cuentasTrampa: (p.cuentasTrampa || []).join("\n"), ioc: (ctx.ioc || []).join("\n"), iocInfo: ctx.ioc_info || {}, nubes: ctx.nubes || [], externas: ctx.externas || [] });
+  const r = V.detectar(eventos, { noEnlazar: p.noEnlazar || "", dnsInternos: p.dnsInternos || "", destinosConfiables: p.destinosConfiables || "", equiposAdmin: p.equiposAdmin || "", cuentasTrampa: (p.cuentasTrampa || []).join("\n"), ioc: (ctx.ioc || []).join("\n"), iocInfo: ctx.ioc_info || {}, nubes: ctx.nubes || [], externas: ctx.externas || [], rutinas: ctx.rutinas || [] });
   const sup = new Set(ctx.supresiones || []);
   const dets = r.detecciones.filter((d) => !sup.has(firma(d)));
   const incs = V.correlacionar(dets, { cfg: r.cfg, ipHost });
@@ -67,7 +67,11 @@ async function analizar() {
   const sinDueno = [...new Set(dets.filter((d) => d.detector === "exfiltracion" && /beaconing/.test(d.titulo) && !/\(.+\) cada/.test(d.titulo))
     .flatMap((d) => (d.entidades || []).filter((e) => e && e.t === "ip" && e.rol === "objetivo").map((e) => e.v)))].slice(0, 100);
   if (sinDueno.length) pedir("/api/ip?ips=" + sinDueno.join(",")).catch(() => {});
-  await pedir("/api/motor", { method: "POST", body: JSON.stringify({ incidentes: resumen, eventos: eventos.length, detecciones: dets.length, suprimidas: r.detecciones.length - dets.length }) });
+  // Para la línea base aprendida: qué cuenta entra desde dónde a qué equipo (sin horas ni detalle)
+  const acc = new Map();
+  for (const e of eventos) if (e.tipo === "auth" && e.accion === "ok" && e.usuario && e.srcip) { const k = e.usuario + "|" + e.srcip + "|" + (e.host || ""); acc.set(k, (acc.get(k) || 0) + 1); }
+  const accesos = [...acc].sort((a, b) => b[1] - a[1]).slice(0, 5000);
+  await pedir("/api/motor", { method: "POST", body: JSON.stringify({ accesos, incidentes: resumen, eventos: eventos.length, detecciones: dets.length, suprimidas: r.detecciones.length - dets.length }) });
 }
 
 async function ciclo() {

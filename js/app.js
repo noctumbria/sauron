@@ -178,7 +178,7 @@
     const juntar = (a, b) => [a || "", ...(b || [])].join("\n");
     const ctxS = (est.modo === "vivo" && V.vivo.contexto) || {};
     const r = V.detectar(est.eventos, Object.assign({}, cfgUsuario, {
-      iocInfo: ctxS.ioc_info || {}, nubes: ctxS.nubes || [], externas: ctxS.externas || [],
+      iocInfo: ctxS.ioc_info || {}, nubes: ctxS.nubes || [], externas: ctxS.externas || [], rutinas: ctxS.rutinas || [],
       noEnlazar: juntar(cfgUsuario.noEnlazar, pistas.noEnlazar), dnsInternos: juntar(cfgUsuario.dnsInternos, pistas.dnsInternos),
       destinosConfiables: juntar(cfgUsuario.destinosConfiables, pistas.destinosConfiables),
       cuentasTrampa: juntar(cfgUsuario.cuentasTrampa, pistas.cuentasTrampa), equiposAdmin: juntar(cfgUsuario.equiposAdmin, pistas.equiposAdmin),

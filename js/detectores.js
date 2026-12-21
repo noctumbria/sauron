@@ -39,7 +39,7 @@
     fbIntentos: 8, fbVentanaMin: 10, sprayUsuarios: 5, mfaFallas: 3, exitoTrasMin: 30,
     escaneoPuertos: 15, escaneoHosts: 20, lateralEquipos: 3, exfilMB: 200, beaconMin: 8,
     ventanaCorrelacionH: 6,
-    ioc: "", iocInfo: {}, nubes: [], externas: [], automatizadoMin: 12, reglas: "", confiables: "", equiposAdmin: "", cuentasTrampa: "", noEnlazar: "", dominiosPropios: "", dnsInternos: "", destinosConfiables: "",
+    ioc: "", iocInfo: {}, nubes: [], externas: [], rutinas: [], automatizadoMin: 12, reglas: "", confiables: "", equiposAdmin: "", cuentasTrampa: "", noEnlazar: "", dominiosPropios: "", dnsInternos: "", destinosConfiables: "",
     vtActivo: false, vtPuente: "http://127.0.0.1:8765", vtTTLh: 24, vtMax: 60, vtUmbral: 3,
   };
 
@@ -56,6 +56,7 @@
     c._dnsInternos = new Set(lista(c.dnsInternos));
     c._destConf = lista(c.destinosConfiables).map(parseCidr).filter(Boolean);
     c._nubes = Array.isArray(c.nubes) ? c.nubes.slice().sort((a, b) => a[0] - b[0]) : [];
+    c._rutinas = new Set(Array.isArray(c.rutinas) ? c.rutinas : []);
     c._externas = Array.isArray(c.externas) ? c.externas : []; // [ini, fin, objeto, política, nombre, destino] leídos del firewall
     c._trampa = new Set(lista(Array.isArray(c.cuentasTrampa) ? c.cuentasTrampa.join("\n") : c.cuentasTrampa).map((x) => normUsuario(x)).filter(Boolean));
     c.interno = (ip) => !!ip && enRedes(ip, c._redes);
@@ -282,15 +283,15 @@
   function externaAutorizada(c, ip) {
     const n = V.ipNum(ip);
     if (n === null) return null;
-    const x = c._externas.find((r) => n >= r[0] && n <= r[1]);
-    return x ? { objeto: x[2], politica: x[3], nombre: x[4] } : null;
+    const xs = c._externas.filter((r) => n >= r[0] && n <= r[1]);
+    return xs.length ? { objeto: uniq(xs.map((x) => x[2])).join(", "), politica: uniq(xs.map((x) => x[3])).join(" y "), nombre: uniq(xs.map((x) => x[4])).join(", ") } : null;
   }
   // Inicios de sesión «de rutina»: la misma cuenta desde el mismo origen al mismo equipo muchas veces en la ventana
   // (respaldos, sincronizaciones, monitoreo). Una persona no entra 12 veces seguidas; un script sí.
   function rutinaDe(E, c) {
     const n = new Map();
     for (const e of E) if (e.tipo === "auth" && e.accion === "ok" && e.usuario && e.srcip) { const k = e.usuario + "|" + e.srcip + "|" + (e.host || ""); n.set(k, (n.get(k) || 0) + 1); }
-    return (e) => (n.get(e.usuario + "|" + e.srcip + "|" + (e.host || "")) || 0) >= c.automatizadoMin;
+    return (e) => { const k = e.usuario + "|" + e.srcip + "|" + (e.host || ""); return (n.get(k) || 0) >= c.automatizadoMin || c._rutinas.has(k); };
   }
   // Dueño del rango de una IP (RDAP resuelto por el servidor), por búsqueda binaria
   function duenoDe(c, ip) {
@@ -497,7 +498,7 @@
           out.push(det({
             detector: this.id, eventos: r.ev, tactica: "TA0008", tecnica: "T1021", sev: 1,
             titulo: `Tareas automáticas desde ${nombre || r.k}: ${hosts.length} equipos`,
-            resumen: `Inicios de sesión repetitivos en ${lista(hosts)} con ${lista(users)} por ${canales.join(", ")}: cada combinación cuenta-equipo se repite al menos ${c.automatizadoMin} veces en la ventana, propio de respaldos, sincronización o monitoreo. Si aparece un equipo o cuenta nueva, sale aparte.`,
+            resumen: `Inicios de sesión repetitivos en ${lista(hosts)} con ${lista(users)} por ${canales.join(", ")}: cada combinación cuenta-equipo se repite muchas veces en la ventana o es habitual hace días (línea base aprendida), propio de respaldos, sincronización o monitoreo. Si aparece un equipo o cuenta nueva, sale aparte.`,
             entidades: [{ t: "ip", v: r.k, rol: "origen" }],
           }));
           continue;

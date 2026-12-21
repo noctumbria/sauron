@@ -671,6 +671,10 @@ class Defensa(threading.Thread):
         # historial permanente de incidentes (90 días): el motor solo ve la ventana activa
         self.historial = {i["id"]: i for i in _leer("historial.json", {}).get("incidentes", []) if i.get("id")}
         self._alias_hist = {}  # id nuevo -> id con que quedó en el historial
+        # Línea base aprendida: cuenta|origen|equipo -> días en que hubo inicios de sesión (14 días). Lo que se repite
+        # en 3 días distintos es rutina (respaldos, monitoreo, integraciones); lo nuevo se sigue viendo como antes.
+        self.linea_base = _leer("linea_base.json", {})
+        self._lb_guardado = 0
         self._hist_guardado = 0
         self.motor = {"estado": "sin iniciar", "ultimo": None, "eventos": 0, "detecciones": 0, "error": ""}
         self.proc = None
@@ -725,6 +729,7 @@ class Defensa(threading.Thread):
         return {"consola": self.srv.cfg.get("consola", {}), "supresiones": [s["firma"] for s in self.aprendizaje.get("supresiones", [])],
                 "ioc": sorted(info), "ioc_info": info, "nubes": nubes,
                 "externas": [x for x in self.srv.fichas.get("externas_autorizadas", []) if x[1] < 2 ** 32],
+                "rutinas": sorted(k for k, v in self.linea_base.items() if len(v) >= 3),
                 "ventana_horas": float((self.srv.cfg.get("motor") or {}).get("ventana_horas", 6))}
 
     # ---------------------------------------------------------------- resguardos
@@ -988,6 +993,7 @@ class Defensa(threading.Thread):
             self.metricas["incidentes"] = self.metricas.get("incidentes", 0) + len(nuevos)
             self.metricas["ids"] = list(vistos | set(nuevos))[-5000:]
             self.registrar_historial(incs, bool(nuevos))
+            self.aprender_accesos(datos.get("accesos") or [])
         for inc in incs:
             try:
                 self.evaluar(inc)
@@ -1041,6 +1047,22 @@ class Defensa(threading.Thread):
                 self.historial = dict(sorted(self.historial.items(), key=lambda x: x[1].get("ultimo") or 0)[-6000:])
             _guardar("historial.json", {"incidentes": list(self.historial.values())})
             self._hist_guardado = t
+
+    def aprender_accesos(self, accesos):
+        hoy = time.strftime("%Y-%m-%d")
+        for k, _n in accesos[:5000]:
+            dias = self.linea_base.setdefault(str(k)[:200], [])
+            if hoy not in dias:
+                dias.append(hoy)
+        t = ahora()
+        if t - self._lb_guardado > 1800:
+            limite = time.strftime("%Y-%m-%d", time.localtime(t - 14 * 86400))
+            self.linea_base = {k: [d for d in v if d >= limite] for k, v in self.linea_base.items()}
+            self.linea_base = {k: v for k, v in self.linea_base.items() if v}
+            if len(self.linea_base) > 30000:
+                self.linea_base = dict(sorted(self.linea_base.items(), key=lambda x: x[1][-1])[-30000:])
+            _guardar("linea_base.json", self.linea_base)
+            self._lb_guardado = t
 
     def historial_publico(self):
         t = ahora()
