@@ -7,6 +7,7 @@ controles de registro, monitoreo y gestión de incidentes) y para cuestionarios 
 """
 import collections
 import html
+import re
 import time
 
 MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
@@ -19,6 +20,8 @@ TACTICAS = {"TA0043": "Reconocimiento externo", "TA0001": "Acceso inicial", "TA0
 ACCIONES = {"bloquear_ip": "Bloquear IP en el FortiGate", "aislar_equipo": "Aislar equipo (Bitdefender)", "deshabilitar_cuenta": "Deshabilitar cuenta (AD)",
             "revocar_sesiones": "Cerrar sesiones de Microsoft 365", "cortar_c2": "Cortar comunicación con C2"}
 E = html.escape
+# cantidades que cambian entre lecturas del mismo incidente («205 MB», «110 intentos»): no lo vuelven otro incidente
+RE_CANTIDAD = re.compile(r"\b\d[\d.,]*\s*(MB|GB|KB|TB|intentos|archivos|equipos|veces|conexiones|IPs?|IP\(s\)|eventos|detecciones|sesiones)\b", re.I)
 
 
 def _rango_mes(mes):
@@ -27,6 +30,10 @@ def _rango_mes(mes):
     a2, m2 = (a + 1, 1) if m == 12 else (a, m + 1)
     fin = time.mktime((a2, m2, 1, 0, 0, 0, 0, 0, -1))
     return ini, fin
+
+
+def miles(n):
+    return f"{int(n):,}".replace(",", ".")
 
 
 def _fecha(t, hora=False):
@@ -90,7 +97,7 @@ def generar(srv, mes=None, version=""):
     for h in hist:
         if not ini * 1000 <= (h.get("ts") or 0) < fin * 1000:
             continue
-        k = (str(h.get("titulo") or "")[:120], time.strftime("%Y-%m-%d", time.localtime((h.get("ts") or 0) / 1000)))
+        k = (RE_CANTIDAD.sub(r"# \1", str(h.get("titulo") or ""))[:120], time.strftime("%Y-%m-%d", time.localtime((h.get("ts") or 0) / 1000)))
         x = unicos.get(k)
         if not x or (int(h.get("sev") or 0), int(h.get("score") or 0)) > (int(x.get("sev") or 0), int(x.get("score") or 0)):
             unicos[k] = h
@@ -141,9 +148,9 @@ def generar(srv, mes=None, version=""):
     # ---------------------------------------------------------------- resumen ejecutivo (texto)
     frases = []
     if graves_total:
-        frases.append(f"En {nombre_mes} SAURON registró <b>{conteo[4]} incidente(s) crítico(s) y {conteo[3]} alto(s)</b>, además de {conteo[2]} medio(s) y {conteo[1]:,} de gravedad baja.".replace(",", "."))
+        frases.append(f"En {nombre_mes} SAURON registró <b>{conteo[4]} incidente(s) crítico(s) y {conteo[3]} alto(s)</b>, además de {conteo[2]} medio(s) y {miles(conteo[1])} de gravedad baja.")
     else:
-        frases.append(f"En {nombre_mes} no hubo incidentes altos ni críticos. SAURON registró {conteo[2]} incidente(s) medio(s) y {conteo[1]:,} de gravedad baja.".replace(",", "."))
+        frases.append(f"En {nombre_mes} no hubo incidentes altos ni críticos. SAURON registró {conteo[2]} incidente(s) medio(s) y {miles(conteo[1])} de gravedad baja.")
     if descartados:
         frases.append(f"Además, {len(descartados)} incidente(s) medio(s) o más se revisaron y descartaron como falso positivo; no se cuentan en las cifras.")
     if ejec:
