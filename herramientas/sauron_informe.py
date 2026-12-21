@@ -94,7 +94,10 @@ def generar(srv, mes=None, version=""):
         x = unicos.get(k)
         if not x or (int(h.get("sev") or 0), int(h.get("score") or 0)) > (int(x.get("sev") or 0), int(x.get("score") or 0)):
             unicos[k] = h
-    incs = list(unicos.values())
+    todos = list(unicos.values())
+    es_fp = lambda h: (tri.get(h["id"]) or {}).get("estado") == "Falso positivo"  # noqa: E731
+    descartados = [h for h in todos if es_fp(h) and int(h.get("sev") or 0) >= 2]
+    incs = [h for h in todos if not es_fp(h)]
     graves = [h for h in incs if int(h.get("sev") or 0) >= 2]
     conteo = {s: sum(1 for h in incs if int(h.get("sev") or 0) == s) for s in (1, 2, 3, 4)}
     por_dia = collections.defaultdict(lambda: collections.Counter())
@@ -141,6 +144,8 @@ def generar(srv, mes=None, version=""):
         frases.append(f"En {nombre_mes} SAURON registró <b>{conteo[4]} incidente(s) crítico(s) y {conteo[3]} alto(s)</b>, además de {conteo[2]} medio(s) y {conteo[1]:,} de gravedad baja.".replace(",", "."))
     else:
         frases.append(f"En {nombre_mes} no hubo incidentes altos ni críticos. SAURON registró {conteo[2]} incidente(s) medio(s) y {conteo[1]:,} de gravedad baja.".replace(",", "."))
+    if descartados:
+        frases.append(f"Además, {len(descartados)} incidente(s) medio(s) o más se revisaron y descartaron como falso positivo; no se cuentan en las cifras.")
     if ejec:
         frases.append(f"La defensa ejecutó <b>{len(ejec)} acción(es)</b> ({', '.join(f'{n} {ACCIONES.get(k, k).lower()}' for k, n in collections.Counter(r.get('accion') for r in ejec).most_common(3))}).")
     if por_estado.get("propuesta") or por_estado.get("pendiente"):
@@ -243,7 +248,7 @@ def generar(srv, mes=None, version=""):
   <h2>1. Resumen ejecutivo</h2>
   <div class="kpis">
     {kpi(conteo[4], "incidentes críticos", "alerta" if conteo[4] else "")}{kpi(conteo[3], "incidentes altos", "alerta" if conteo[3] else "")}
-    {kpi(len(ejec), "acciones de defensa ejecutadas")}{kpi(f"{cr.get('porcentaje', '—')} %", "equipos con Bitdefender", "alerta" if (cr.get('porcentaje') or 100) < 95 else "")}
+    {kpi(len(ejec), "acciones de defensa ejecutadas")}{kpi(f"{cr['porcentaje']} %" if cr.get('porcentaje') is not None else "…", "equipos con Bitdefender" if cr else "Bitdefender: calculando, recarga en unos minutos", "alerta" if (cr.get('porcentaje') or 100) < 95 else "")}
     {kpi(conteo[2], "incidentes medios")}{kpi(f"{conteo[1]:,}".replace(",", "."), "eventos de gravedad baja")}
     {kpi(len(expuestas), "alertas ANCI con equipos expuestos", "alerta" if expuestas else "")}{kpi(f"{nota}/100" if nota is not None else "—", "postura del Active Directory")}
   </div>

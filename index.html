@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'self' http://127.0.0.1:* http://localhost:*; font-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'self'; manifest-src 'self'; form-action 'none'; base-uri 'none'">
-<script>window.SAURON_EDICION = "beta"; window.SAURON_VERSION = "1.13.1";</script>
+<script>window.SAURON_EDICION = "beta"; window.SAURON_VERSION = "1.13.2";</script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SAURON BETA · Demostración con datos ficticios</title>
 <meta name="description" content="SAURON convierte miles de líneas de registros (firewall, dominio, Microsoft 365, antivirus, Linux) en incidentes con su historia de ataque. Corre en el navegador, sin red.">
@@ -4902,7 +4902,7 @@ window.SAURON_DEMO = {"archivos": [{"nombre": "fortigate-fg-demo.log", "contenid
       ${(c.kev_stack || []).length ? `<div class="panel" style="margin-top:16px"><h3>Explotadas activamente que tocan lo que tenemos <span class="muted" style="font-weight:400;font-size:12.5px">· catálogo KEV de CISA, últimos 30 días${r.kev_stack_sin_anci ? ` · ${r.kev_stack_sin_anci} sin alerta de la ANCI todavía` : ""}</span></h3>
         <table class="t"><thead><tr><th>CVE</th><th>Producto</th><th>Nos toca</th><th>Agregada</th><th>Plazo CISA</th></tr></thead><tbody>
         ${c.kev_stack.slice(0, 30).map((x) => `<tr><td class="mono" style="white-space:nowrap"><a href="https://nvd.nist.gov/vuln/detail/${esc(x.cve)}" target="_blank" rel="noopener noreferrer">${esc(x.cve)}</a>${x.ransomware ? ' <span class="chip s4">ransomware</span>' : ""}${x.en_anci ? "" : ' <span class="chip s3" title="La ANCI todavía no publicó una alerta con este CVE">sin alerta ANCI</span>'}</td>
-          <td><b>${esc(x.producto)}</b><div class="muted" style="font-size:12px">${esc(x.nombre)}</div>${x.accion ? `<div class="muted" style="font-size:11.5px;margin-top:2px">Qué hacer: ${esc(x.accion)}</div>` : ""}</td>
+          <td><b>${esc(x.producto)}</b><div class="muted" style="font-size:12px">${esc(x.nombre)}</div>${x.accion && !/^apply mitigations/i.test(x.accion) ? `<div class="muted" style="font-size:11.5px;margin-top:2px">Qué hacer: ${esc(x.accion)}</div>` : ""}</td>
           <td style="font-size:12px">${x.afecta.map((z) => `${esc(z.tec)} <span class="dim">(${z.n})</span>`).join(", ")}</td><td class="mono">${esc(x.agregado || "")}</td><td class="mono">${esc(x.vence || "")}</td></tr>`).join("")}
         </tbody></table>
         <div class="muted" style="font-size:12px;margin-top:6px">CISA agrega a este catálogo solo lo que se está explotando de verdad y fija un plazo para parchar: es una buena vara para priorizar. «Nos toca» se calcula por producto; confirmar la versión en cada equipo.</div></div>` : ""}
