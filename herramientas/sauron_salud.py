@@ -11,12 +11,40 @@ Configuración (sección «avisos»):
 """
 import json
 import os
+import re
 import threading
 import time
 
 log = print
 ahora = time.time
 PESO_POSTURA = {4: 0.10, 3: 0.06, 2: 0.03, 1: 0.01}  # igual que la consola (notaPostura)
+
+
+RE_CANTIDAD = re.compile(r"\b\d[\d.,]*\s*(MB|GB|KB|TB|intentos|archivos|equipos|veces|conexiones|IPs?|IP\(s\)|eventos|detecciones|sesiones)\b", re.I)
+
+
+def incidentes_desde(srv, desde):
+    """Incidentes vistos desde `desde` (epoch s), sin repeticiones ni falsos positivos revisados.
+
+    Sale del historial de la defensa (que ya continúa un incidente aunque cambie su id) y además junta los que solo
+    cambian en una cantidad («205 MB», «110 intentos») el mismo día. Formato: {"t", "s", "v", "ts", "fin"}."""
+    d = srv.defensa
+    with d.lock:
+        hist = list(d.historial.values())
+        tri = dict((d.aprendizaje or {}).get("triage", {}))
+    out = {}
+    for h in hist:
+        fin = max((h.get("tsFin") or 0) / 1000, h.get("ultimo") or 0)
+        if fin < desde or (tri.get(h.get("id")) or {}).get("estado") == "Falso positivo":
+            continue
+        dia = time.strftime("%Y-%m-%d", time.localtime((h.get("ts") or 0) / 1000))
+        k = (RE_CANTIDAD.sub(r"# \1", str(h.get("titulo") or ""))[:120], dia)
+        x = {"t": str(h.get("titulo") or "")[:160], "s": int(h.get("score") or 0), "v": int(h.get("sev") or 0),
+             "ts": (h.get("ts") or 0) / 1000, "fin": fin, "sg": "sigma" in (h.get("detectores") or [])}
+        y = out.get(k)
+        if not y or (x["v"], x["s"]) > (y["v"], y["s"]):
+            out[k] = x
+    return list(out.values())
 
 
 def centinela(srv, inc, caidas):
@@ -171,7 +199,7 @@ class Salud(threading.Thread):
         if not forzar and (not self.cfg_res.get("activo", True) or self.est["ultimo_resumen"] == hoy or (t.tm_hour, t.tm_min) < (int(hh), int(mm))):
             return False
         desde = ahora() - 86400
-        inc = [v for v in self.est["incidentes"].values() if (v.get("fin") or 0) >= desde]
+        inc = incidentes_desde(self.srv, desde)
         por_sev = {s: sum(1 for v in inc if v["v"] == s) for s in (4, 3, 2, 1)}
         top = sorted(inc, key=lambda v: -v["s"])[:5]
         d = self.srv.defensa

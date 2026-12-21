@@ -50,7 +50,7 @@ import sauron_exposicion
 import sauron_salud
 import sauron_auth  # noqa: E402  (inteligencia de IP, avisos, agentes de defensa y aprendizaje)
 
-VERSION = "1.14.0"
+VERSION = "1.14.1"
 CASA = os.path.join(os.path.expanduser("~"), ".sauron")
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ORIGENES_BASE = ["https://noctumbria.github.io", "null", "http://127.0.0.1", "http://localhost"]
@@ -2506,8 +2506,7 @@ def resumen_movil(srv):
     est = srv.estado()
     de = d.estado()
     hoy = ahora() - 86400
-    hist = getattr(srv, "salud", None) and srv.salud.est.get("incidentes") or {}
-    inc24 = [v for v in hist.values() if (v.get("fin") or 0) >= hoy]
+    inc24 = sauron_salud.incidentes_desde(srv, hoy)
     incs = sorted(list(d.incidentes or []), key=lambda i: (-(i.get("score") or 0), -(i.get("tsFin") or 0)))[:40]
     reg = de.get("registro") or []
     inv = srv.inventario
