@@ -30,6 +30,7 @@
   <button class="vt-chip" id="bVT" title="Inteligencia de VirusTotal"><i></i><span id="vtTxt">VirusTotal apagado</span></button>
   <div class="esp"></div>
   <input type="file" id="archivo" multiple hidden>
+  <input type="file" id="archivoLab" multiple hidden>
   <button class="btn pri" id="bCargar">＋ Cargar evidencia</button>
   <button class="btn acento solo-beta" id="bPresentar" title="Recorrido guiado con el escenario de demostración y, si el servicio está conectado, la red en vivo">◉ Presentación guiada</button>
   <button class="btn solo-beta" id="bDemo" title="Carga un ataque SIMULADO con datos ficticios (no son datos de tu red)">▶ Demo</button>
@@ -39,6 +40,7 @@
 <nav class="tabs" id="tabs">
   <button data-tab="vivo" class="solo-oficial">En vivo</button>
   <button data-tab="evidencias" class="on">Evidencias <span class="n" id="nArch">0</span></button>
+  <button data-tab="lab" title="Analiza archivos aparte: registros, listas de IOC o adjuntos sospechosos">Análisis de archivos <span class="n" id="nLab">0</span></button>
   <button data-tab="flujo" class="solo-beta">Mapa de agentes</button>
   <button data-tab="incidentes">Incidentes <span class="n" id="nInc">0</span></button>
   <button data-tab="postura" class="solo-oficial">Postura <span class="n" id="nPos">–</span></button>
@@ -59,6 +61,7 @@
 <main>
   <section id="t-vivo" class="oculto"></section>
   <section id="t-evidencias"></section>
+  <section id="t-lab" class="oculto"></section>
   <section id="t-flujo" class="oculto"></section>
   <section id="t-incidentes" class="oculto"></section>
   <section id="t-postura" class="oculto"></section>
@@ -102,6 +105,7 @@
 <script src="js/virustotal.js"></script>
 <script src="js/vivo.js"></script>
 <script src="js/centinela.js"></script>
+<script src="js/laboratorio.js"></script>
 <script src="js/escenario-demo.js"></script>
 <script src="js/app.js"></script>
 </body>

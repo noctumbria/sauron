@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'self' http://127.0.0.1:* http://localhost:*; font-src data:; media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'self'; manifest-src 'self'; form-action 'none'; base-uri 'none'">
-<script>window.SAURON_EDICION = "oficial"; window.SAURON_VERSION = "1.15.0";</script>
+<script>window.SAURON_EDICION = "oficial"; window.SAURON_VERSION = "1.16.0";</script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SAURON OFICIAL · Centro de Operaciones de Seguridad</title>
 <meta name="description" content="SAURON convierte miles de líneas de registros (firewall, dominio, Microsoft 365, antivirus, Linux) en incidentes con su historia de ataque. Corre en el navegador, sin red.">
@@ -711,6 +711,19 @@ nav.tabs button .n.alerta { background: none; color: #ff3b4e; }
 @media (prefers-reduced-motion: no-preference) { .hud .cara.furioso .marco { animation: alarma 1.2s ease-in-out infinite; } }
 @keyframes alarma { 50% { box-shadow: inset 0 0 0 2px #0b0708, 0 0 4px rgba(255, 59, 78, .2); } }
 .toast { bottom: 150px; }
+/* análisis de archivos */
+.lab-zona { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; padding: 20px 22px; border: 1px dashed #4a2228; }
+.lab-zona.encima { border-color: #ff3b4e; background: #1c1013; }
+.lab-c { margin-top: 14px; }
+.lab-c > h3 { gap: 10px; text-transform: none; letter-spacing: .02em; font-family: var(--sans); font-size: 14px; color: #f3eaea; }
+.lab-c > h3::before { display: none; }
+.lab-cuerpo { display: grid; grid-template-columns: minmax(240px, 1fr) minmax(0, 2fr); gap: 18px; padding: 0 16px 16px; }
+.lab-dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 12.5px; align-content: start; }
+.lab-dl dt { color: #a98d91; font-family: var(--mono); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; padding-top: 2px; }
+.lab-dl dd { margin: 0; }
+.lab-res { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.lab-h { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+@media (max-width: 1000px) { .lab-cuerpo { grid-template-columns: 1fr; } }
 @media (max-width: 1000px) {
   .hud { flex-wrap: nowrap; }
   .hud .c { flex: 1 1 0; padding: 6px 10px; }
@@ -739,6 +752,7 @@ nav.tabs button .n.alerta { background: none; color: #ff3b4e; }
   <button class="vt-chip" id="bVT" title="Inteligencia de VirusTotal"><i></i><span id="vtTxt">VirusTotal apagado</span></button>
   <div class="esp"></div>
   <input type="file" id="archivo" multiple hidden>
+  <input type="file" id="archivoLab" multiple hidden>
   <button class="btn pri" id="bCargar">＋ Cargar evidencia</button>
   <button class="btn acento solo-beta" id="bPresentar" title="Recorrido guiado con el escenario de demostración y, si el servicio está conectado, la red en vivo">◉ Presentación guiada</button>
   <button class="btn solo-beta" id="bDemo" title="Carga un ataque SIMULADO con datos ficticios (no son datos de tu red)">▶ Demo</button>
@@ -748,6 +762,7 @@ nav.tabs button .n.alerta { background: none; color: #ff3b4e; }
 <nav class="tabs" id="tabs">
   <button data-tab="vivo" class="solo-oficial">En vivo</button>
   <button data-tab="evidencias" class="on">Evidencias <span class="n" id="nArch">0</span></button>
+  <button data-tab="lab" title="Analiza archivos aparte: registros, listas de IOC o adjuntos sospechosos">Análisis de archivos <span class="n" id="nLab">0</span></button>
   <button data-tab="flujo" class="solo-beta">Mapa de agentes</button>
   <button data-tab="incidentes">Incidentes <span class="n" id="nInc">0</span></button>
   <button data-tab="postura" class="solo-oficial">Postura <span class="n" id="nPos">–</span></button>
@@ -768,6 +783,7 @@ nav.tabs button .n.alerta { background: none; color: #ff3b4e; }
 <main>
   <section id="t-vivo" class="oculto"></section>
   <section id="t-evidencias"></section>
+  <section id="t-lab" class="oculto"></section>
   <section id="t-flujo" class="oculto"></section>
   <section id="t-incidentes" class="oculto"></section>
   <section id="t-postura" class="oculto"></section>
@@ -4085,6 +4101,191 @@ nav.tabs button .n.alerta { background: none; color: #ff3b4e; }
 })(typeof window !== "undefined" ? window : globalThis);
 
 </script>
+<script>/* js/laboratorio.js */
+/* SAURON — Análisis de archivos (laboratorio).
+ *
+ * Cada archivo se analiza aparte, sin mezclarse con los datos en vivo, y sin salir del navegador:
+ *   - Registros (FortiGate, Windows, Linux, Entra, M365, CEF…): se corren los detectores solo sobre ese archivo y se muestran
+ *     sus detecciones e incidentes. Se pueden sumar al análisis en vivo con un botón.
+ *   - Listas de IOC: se cruzan con lo que vio la red en la ventana en vivo.
+ *   - Cualquier otro archivo (ejecutable, Office, PDF, comprimido, script, acceso directo): tipo real según sus primeros bytes,
+ *     extensión engañosa, macros, JavaScript en PDF, ejecutables dentro de comprimidos, firma digital, comandos peligrosos,
+ *     URLs e IPs que contiene, y su reputación en VirusTotal por la huella SHA-256 (el archivo nunca se sube).
+ */
+(function (g) {
+  "use strict";
+  const V = (g.SAURON = g.SAURON || {});
+
+  const EXT_EJEC = /\.(exe|dll|scr|com|msi|cpl|sys|pif)$/i;
+  const EXT_SCRIPT = /\.(ps1|psm1|js|jse|vbs|vbe|bat|cmd|hta|wsf|wsh|sh|py)$/i;
+  const DOBLE_EXT = /\.(pdf|docx?|xlsx?|pptx?|jpe?g|png|txt|zip)\s*\.(exe|scr|com|js|jse|vbs|vbe|bat|cmd|hta|lnk|ps1|pif)$/i;
+  const SOSPECHOSOS = [ // [expresión, gravedad 1-4, qué es]
+    [/-e(nc(odedcommand)?)?\s+[A-Za-z0-9+/=]{40,}/i, 4, "PowerShell con comando codificado en Base64"],
+    [/\b(vssadmin|wmic)\b[^\n]{0,40}\bshadowcopy\b|\bvssadmin\b[^\n]{0,20}\bdelete\b|\bwbadmin\b[^\n]{0,20}\bdelete\b|bcdedit[^\n]{0,40}recoveryenabled/i, 4, "Borra copias de seguridad (típico de ransomware)"],
+    [/mimikatz|sekurlsa|lsadump|kerberos::golden/i, 4, "Herramienta de robo de credenciales (Mimikatz)"],
+    [/Add-MpPreference[^\n]{0,60}Exclusion|Set-MpPreference[^\n]{0,60}Disable/i, 4, "Desactiva o excluye al antivirus"],
+    [/certutil(\.exe)?[^\n]{0,40}-(urlcache|decode)/i, 3, "Usa certutil para descargar o decodificar"],
+    [/\bmshta\b|\brundll32\b[^\n]{0,80}(javascript|http)|regsvr32[^\n]{0,40}\/i:\s*http/i, 3, "Ejecuta código remoto con un binario de Windows (LOLBin)"],
+    [/bitsadmin[^\n]{0,40}\/transfer|Start-BitsTransfer/i, 3, "Descarga archivos con BITS"],
+    [/DownloadString|DownloadFile|Invoke-WebRequest|\biwr\b|Net\.WebClient|URLDownloadToFile|XMLHTTP/i, 2, "Descarga contenido de internet"],
+    [/\bIEX\b|Invoke-Expression/i, 2, "Ejecuta texto como código (Invoke-Expression)"],
+    [/FromBase64String|atob\(/i, 2, "Decodifica Base64 (contenido oculto)"],
+    [/WScript\.Shell|Shell\.Application|ActiveXObject|CreateObject\(/i, 2, "Lanza programas desde un script"],
+    [/schtasks[^\n]{0,20}\/create|New-ScheduledTask/i, 2, "Crea una tarea programada (persistencia)"],
+    [/\\CurrentVersion\\Run\b/i, 2, "Se instala para arrancar con Windows (llave Run)"],
+    [/VirtualAlloc|WriteProcessMemory|CreateRemoteThread|NtUnmapViewOfSection/i, 2, "Inyección de código en memoria"],
+  ];
+  const SEV = { 4: "Crítica", 3: "Alta", 2: "Media", 1: "Baja" };
+
+  const latin1 = (b, n) => { let s = ""; const m = Math.min(b.length, n || b.length); for (let i = 0; i < m; i += 8192) s += String.fromCharCode.apply(null, b.subarray(i, Math.min(m, i + 8192))); return s; };
+  const u16 = (b, o) => b[o] | (b[o + 1] << 8);
+  const u32 = (b, o) => (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0;
+  const empieza = (b, ...xs) => xs.every((x, i) => b[i] === x);
+
+  function tipoReal(b) {
+    if (empieza(b, 0x4d, 0x5a)) return ["pe", "Ejecutable de Windows (PE)"];
+    if (empieza(b, 0x25, 0x50, 0x44, 0x46)) return ["pdf", "PDF"];
+    if (empieza(b, 0x50, 0x4b, 0x03, 0x04)) return ["zip", "ZIP (o documento de Office moderno)"];
+    if (empieza(b, 0xd0, 0xcf, 0x11, 0xe0)) return ["ole", "Office antiguo (OLE: .doc, .xls, .msg, .msi)"];
+    if (empieza(b, 0x7f, 0x45, 0x4c, 0x46)) return ["elf", "Ejecutable de Linux (ELF)"];
+    if (empieza(b, 0x4c, 0x00, 0x00, 0x00, 0x01, 0x14, 0x02, 0x00)) return ["lnk", "Acceso directo de Windows (.lnk)"];
+    if (empieza(b, 0x52, 0x61, 0x72, 0x21)) return ["rar", "RAR"];
+    if (empieza(b, 0x37, 0x7a, 0xbc, 0xaf)) return ["7z", "7-Zip"];
+    if (empieza(b, 0x7b, 0x5c, 0x72, 0x74, 0x66)) return ["rtf", "RTF"];
+    if (empieza(b, 0x89, 0x50, 0x4e, 0x47) || empieza(b, 0xff, 0xd8) || empieza(b, 0x47, 0x49, 0x46)) return ["img", "Imagen"];
+    if (b.length > 0x8006 && latin1(b.subarray(0x8001, 0x8006)) === "CD001") return ["iso", "Imagen de disco (ISO)"];
+    if (!b.subarray(0, 8000).includes(0) || empieza(b, 0xff, 0xfe) || empieza(b, 0xfe, 0xff)) return ["texto", "Texto"];
+    return ["bin", "Binario desconocido"];
+  }
+
+  function nombresZip(b) {
+    const out = [];
+    for (let i = 0; i < b.length - 30 && out.length < 400; i++) {
+      if (b[i] === 0x50 && b[i + 1] === 0x4b && b[i + 2] === 0x03 && b[i + 3] === 0x04) {
+        const n = u16(b, i + 26), x = u16(b, i + 28);
+        if (n > 0 && n < 400) out.push(latin1(b.subarray(i + 30, i + 30 + n)));
+        i += 29 + n + x;
+      }
+    }
+    return out;
+  }
+
+  function analizarPE(b, hall) {
+    const pe = u32(b, 0x3c);
+    if (pe + 24 > b.length || latin1(b.subarray(pe, pe + 4)) !== "PE\0\0") { hall.push([2, "Cabecera PE dañada o manipulada"]); return {}; }
+    const maquina = u16(b, pe + 4), nSec = u16(b, pe + 6), fecha = u32(b, pe + 8), carac = u16(b, pe + 22), opt = pe + 24, magic = u16(b, opt);
+    const dirs = opt + (magic === 0x20b ? 112 : 96);
+    const firmaTam = dirs + 4 * 8 + 8 <= b.length ? u32(b, dirs + 4 * 8 + 4) : 0;
+    const secOff = opt + u16(b, pe + 20);
+    const secciones = [];
+    for (let i = 0; i < nSec && secOff + i * 40 + 8 <= b.length; i++) secciones.push(latin1(b.subarray(secOff + i * 40, secOff + i * 40 + 8)).replace(/\0+$/, ""));
+    const info = { arquitectura: maquina === 0x8664 ? "64 bits" : maquina === 0x14c ? "32 bits" : `0x${maquina.toString(16)}`, tipo: carac & 0x2000 ? "DLL" : "Programa",
+      compilado: fecha ? new Date(fecha * 1000).toISOString().slice(0, 10) : "—", firmado: firmaTam > 0, secciones };
+    if (!info.firmado) hall.push([1, "Sin firma digital incrustada (los programas de Windows se firman por catálogo; los instaladores y programas de terceros normalmente la traen)"]);
+    if (secciones.some((s) => /upx|aspack|mpress|themida|vmp/i.test(s))) hall.push([3, `Empaquetado u ofuscado (secciones ${secciones.join(", ")})`]);
+    if (fecha && fecha * 1000 > Date.now() + 86400e3) hall.push([2, "Fecha de compilación en el futuro (manipulada)"]);
+    return info;
+  }
+
+  function indicadores(texto) {
+    const urls = [...new Set((texto.match(/\bhttps?:\/\/[^\s"'<>()\\^`{}|]{4,200}/gi) || []).map((u) => u.replace(/[.,;)\]]+$/, "")))].slice(0, 40);
+    const ips = [...new Set((texto.match(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g) || []).filter((ip) => ip.split(".").every((x) => +x < 256) && !/^(10|127|0|169\.254|192\.168)\./.test(ip) && !/^172\.(1[6-9]|2\d|3[01])\./.test(ip) && !/^(\d+)\.0\.0\.0$/.test(ip)))].slice(0, 40);
+    const dominios = [...new Set(urls.map((u) => { try { return new URL(u).hostname.toLowerCase(); } catch (e) { return ""; } }).filter(Boolean))];
+    return { urls, ips, dominios };
+  }
+
+  /** Análisis de un archivo cualquiera. contexto: { decodificar, cfg, vistos (Set de IP/dominios vistos en vivo) } */
+  async function analizar(nombre, bytes, ctx) {
+    const r = { nombre, tam: bytes.length, sha256: await V.sha256(bytes), cargado: Date.now(), hallazgos: [], tipo: "", tipoNombre: "", clase: "", indicadores: null, vt: null };
+    const [t, tn] = tipoReal(bytes);
+    r.tipo = t; r.tipoNombre = tn;
+    const hall = [];
+    // registros e IOC
+    if (t === "texto") {
+      const texto = ctx.decodificar(bytes);
+      if (V.esIOC(texto)) {
+        r.clase = "ioc"; r.ioc = V.leerIOC(texto);
+        r.ioc_vistos = r.ioc.filter((x) => ctx.vistos.has(String(x).toLowerCase()));
+        if (r.ioc_vistos.length) hall.push([4, `${r.ioc_vistos.length} indicador(es) de la lista aparecieron en la red en la ventana en vivo`]);
+      } else {
+        const f = V.detectarFormato(texto);
+        if (f && !EXT_SCRIPT.test(nombre)) {
+          r.clase = "registro"; r.formato = f.lector.nombre;
+          try { r.evs = f.lector.leer(texto, nombre, { anio: new Date().getFullYear() }); } catch (e) { r.error = "No se pudo leer: " + e.message; r.evs = []; }
+          if (r.evs.length) {
+            const ts = r.evs.map((e) => e.ts).filter(isFinite).sort((a, b) => a - b);
+            r.desde = ts[0]; r.hasta = ts[ts.length - 1];
+            const res = V.detectar(r.evs.slice().sort((a, b) => a.ts - b.ts), ctx.cfg);
+            r.detecciones = res.detecciones;
+            r.incidentes = V.correlacionar(res.detecciones, { cfg: res.cfg, ipHost: V.enriquecer(r.evs).ipHost });
+            const peor = Math.max(0, ...r.detecciones.map((d) => d.sev));
+            if (peor >= 3) hall.push([peor, `${r.detecciones.filter((d) => d.sev >= 3).length} detección(es) altas o críticas en el registro`]);
+          } else if (!r.error) r.error = "Se reconoció el formato, pero no trae eventos útiles";
+        } else {
+          r.clase = EXT_SCRIPT.test(nombre) ? "script" : "texto";
+        }
+        if (r.clase !== "registro") {
+          for (const [re, s, que] of SOSPECHOSOS) if (re.test(texto)) hall.push([s, que]);
+          r.indicadores = indicadores(texto);
+        }
+      }
+    } else {
+      r.clase = "archivo";
+      const crudo = latin1(bytes, 6e6);
+      const ancho = latin1(bytes.subarray(0, 4e6).filter((x, i) => i % 2 === 0)); // texto UTF-16 (accesos directos, scripts dentro de binarios)
+      if (t === "pe") r.pe = analizarPE(bytes, hall);
+      if (t === "pdf") {
+        const marcas = [["/JavaScript", 3, "Contiene JavaScript"], ["/JS", 3, "Contiene JavaScript"], ["/OpenAction", 2, "Ejecuta una acción al abrirse"], ["/AA", 2, "Acciones automáticas"],
+          ["/Launch", 4, "Intenta lanzar un programa"], ["/EmbeddedFile", 3, "Trae archivos incrustados"], ["/XFA", 2, "Formulario XFA (vector de ataques antiguos)"]];
+        const vistas = new Set();
+        for (const [m, s, que] of marcas) if (crudo.includes(m) && !vistas.has(que)) { vistas.add(que); hall.push([s, `${que} (${m})`]); }
+      }
+      if (t === "zip") {
+        r.contenido = nombresZip(bytes);
+        if (r.contenido.some((n) => /vbaProject\.bin$/i.test(n))) hall.push([3, "Documento de Office con macros"]);
+        if (r.contenido.some((n) => /(^|\/)(embeddings|activeX)\//i.test(n))) hall.push([2, "Trae objetos incrustados o controles ActiveX"]);
+        const peligro = r.contenido.filter((n) => EXT_EJEC.test(n) || EXT_SCRIPT.test(n) || /\.(lnk|iso|img|vhdx?)$/i.test(n));
+        if (peligro.length) hall.push([3, `El comprimido trae ejecutables, scripts o accesos directos: ${peligro.slice(0, 5).join(", ")}`]);
+      }
+      if (t === "ole" && /_VBA_PROJECT|Attribute VB_|VBA/.test(crudo)) hall.push([3, "Documento de Office con macros"]);
+      if (t === "lnk" && /powershell|cmd\.exe|mshta|wscript|cscript|rundll32|http/i.test(ancho + crudo)) hall.push([4, "Acceso directo que lanza comandos o descarga algo"]);
+      if (t === "iso") hall.push([2, "Imagen de disco: se usa para saltarse las protecciones de archivos descargados"]);
+      for (const [re, s, que] of SOSPECHOSOS) if (s >= 3 && (re.test(crudo) || re.test(ancho))) hall.push([s, que]);
+      r.indicadores = indicadores(crudo + "\n" + ancho);
+    }
+    // extensión engañosa
+    if (DOBLE_EXT.test(nombre)) hall.push([4, "Doble extensión: se hace pasar por documento pero es ejecutable"]);
+    if ((t === "pe" || t === "elf") && !EXT_EJEC.test(nombre)) hall.push([4, `Es un ejecutable disfrazado: la extensión dice otra cosa (${(nombre.match(/\.[^.]+$/) || ["sin extensión"])[0]})`]);
+    if (t === "zip" && /\.(pdf|jpe?g|png|txt)$/i.test(nombre)) hall.push([3, "Es un comprimido disfrazado de documento o imagen"]);
+    if (r.indicadores) {
+      const enRed = [...new Set([...r.indicadores.ips, ...r.indicadores.dominios].map((x) => x.toLowerCase()))].filter((x) => ctx.vistos.has(x));
+      r.indicadores.enRed = enRed;
+      if (enRed.length) hall.push([3, `${enRed.length} dirección(es) del archivo ya aparecieron en la red: ${enRed.slice(0, 4).join(", ")}`]);
+    }
+    r.hallazgos = hall.sort((a, b) => b[0] - a[0]);
+    return r;
+  }
+
+  /** Veredicto final con lo estático y VirusTotal. */
+  function veredicto(r) {
+    const vt = r.vt && r.vt.encontrado ? r.vt : null;
+    const peor = Math.max(0, ...r.hallazgos.map((h) => h[0]));
+    if (r.clase === "registro") {
+      const d = Math.max(0, ...(r.detecciones || []).map((x) => x.sev));
+      return d >= 4 ? ["s4", "Detecciones críticas"] : d >= 3 ? ["s3", "Detecciones altas"] : d ? ["s2", "Con detecciones"] : ["ok", "Sin detecciones"];
+    }
+    if (r.clase === "ioc") return r.ioc_vistos.length ? ["s4", "IOC vistos en la red"] : ["ok", "Ningún IOC en la red"];
+    if ((vt && vt.malicioso >= 3) || peor >= 4) return ["s4", "Malicioso"];
+    if ((vt && (vt.malicioso || vt.sospechoso)) || peor >= 3) return ["s3", "Sospechoso"];
+    if (peor >= 2) return ["s2", "Revisar"];
+    if (vt) return ["ok", "Sin hallazgos"];
+    return ["", "Sin hallazgos estáticos"];
+  }
+
+  V.laboratorio = { analizar, veredicto, tipoReal, SEV };
+})(typeof window !== "undefined" ? window : globalThis);
+
+</script>
 
 <script>/* js/app.js */
 /* SAURON — aplicación: carga de evidencia, análisis, pestañas, reproducción, triage e informes. */
@@ -4251,6 +4452,119 @@ nav.tabs button .n.alerta { background: none; color: #ff3b4e; }
     if (rerender) { if (est.modo === "demo") est.modo = "archivos"; renderTodo(); irTab(est.modo === "vivo" ? "vivo" : "evidencias"); }
   }
 
+
+  // ================================================================== análisis de archivos (laboratorio)
+  const lab = { items: [], trabajando: 0 };
+  const csvLab = (filas) => filas.map((f) => f.map((x) => `"${String(x == null ? "" : x).replace(/"/g, '""')}"`).join(";")).join("\r\n");
+  function vistosEnRed() {
+    const s = new Set();
+    for (const e of est.eventos) {
+      if (e.srcip) s.add(e.srcip); if (e.dstip) s.add(e.dstip);
+      if (e.dominio) s.add(String(e.dominio).toLowerCase());
+    }
+    return s;
+  }
+  async function analizarLab(lista) {
+    const fs = [...lista];
+    if (!fs.length) return;
+    irTab("lab");
+    lab.trabajando += fs.length; renderLab();
+    const ctx = { decodificar, cfg: Object.assign({}, cfgUsuario), vistos: vistosEnRed() };
+    for (const f of fs) {
+      try {
+        const bytes = new Uint8Array(await f.arrayBuffer());
+        if (lab.items.some((x) => x.tam === bytes.length && x.nombre === f.name)) { toast(`«${f.name}» ya está analizado`); continue; }
+        const r = await V.laboratorio.analizar(f.name, bytes, ctx);
+        if (r.clase === "registro" || r.clase === "ioc") r._bytes = bytes;
+        lab.items.unshift(r);
+        renderLab();
+        if (OFICIAL && r.clase !== "registro" && r.clase !== "ioc") consultarVTLab(r);
+      } catch (e) {
+        lab.items.unshift({ nombre: f.name, tam: f.size, error: "No se pudo analizar: " + e.message, hallazgos: [], cargado: Date.now() });
+      } finally { lab.trabajando--; renderLab(); }
+    }
+    pintarBadgeLab();
+  }
+  async function consultarVTLab(r) {
+    r.vtEstado = "consultando"; renderLab();
+    try {
+      const resp = await fetch(`/api/vt/hash/${r.sha256}`, { credentials: "same-origin", cache: "no-store" });
+      const j = await resp.json().catch(() => ({}));
+      if (resp.ok) { r.vt = j; r.vtEstado = "ok"; } else { r.vtEstado = "error"; r.vtError = j.error || `respondió ${resp.status}`; }
+    } catch (e) { r.vtEstado = "error"; r.vtError = "no se pudo consultar: " + e.message; }
+    renderLab(); pintarBadgeLab();
+  }
+  function pintarBadgeLab() {
+    const b = $("#nLab");
+    if (!b) return;
+    const malos = lab.items.filter((r) => ["s4", "s3"].includes(V.laboratorio.veredicto(r)[0])).length;
+    b.textContent = lab.items.length; b.classList.toggle("alerta", malos > 0);
+  }
+  function tarjetaLab(r, i) {
+    if (r.error && !r.sha256) return `<div class="panel lab-c"><h3>${esc(r.nombre)}</h3><div class="err" style="padding:0 16px 14px">${esc(r.error)}</div></div>`;
+    const [cls, txt] = V.laboratorio.veredicto(r);
+    const fila = (k, v) => v === "" || v == null ? "" : `<dt>${k}</dt><dd>${v}</dd>`;
+    const vt = r.vt;
+    const bloqueVT = r.clase === "registro" || r.clase === "ioc" ? "" : !OFICIAL ? `<div class="muted">VirusTotal se consulta en SAURON OFICIAL.</div>`
+      : r.vtEstado === "consultando" ? `<div class="muted">Consultando su huella en VirusTotal…</div>`
+      : r.vtEstado === "error" ? `<div class="muted">${/no está activado/.test(r.vtError) ? "VirusTotal todavía no está activado en el servidor de SAURON: falta su clave." : "VirusTotal: " + esc(r.vtError)} <button class="btn peq" data-lab-vt="${i}">Reintentar</button></div>`
+      : vt && vt.encontrado ? `<div><b style="font:400 30px/1 var(--digitos);color:${vt.malicioso ? "#ff6b75" : "#8cc7a8"}">${vt.malicioso}/${vt.total}</b> motores lo marcan como malicioso${vt.sospechoso ? ` · ${vt.sospechoso} sospechoso` : ""}
+          ${(vt.motores || []).length ? `<div class="muted" style="font-size:12px">${esc(vt.motores.slice(0, 6).map((m) => `${m[0]}: ${m[1]}`).join(" · "))}</div>` : ""}
+          ${vt.enlace ? `<a href="${esc(vt.enlace)}" target="_blank" rel="noopener noreferrer" style="font-size:12.5px">Ver en VirusTotal</a>` : ""}</div>`
+      : vt ? `<div class="muted">VirusTotal no conoce esta huella: el archivo nunca fue analizado allí. No significa que sea seguro${vt.enlace ? ` · <a href="${esc(vt.enlace)}" target="_blank" rel="noopener noreferrer">buscarlo</a>` : ""}.</div>` : "";
+    const hall = r.hallazgos.length ? `<ul class="lab-h">${r.hallazgos.map(([s, t]) => `<li><span class="chip s${s}">${V.laboratorio.SEV[s]}</span> ${esc(t)}</li>`).join("")}</ul>`
+      : r.clase === "registro" ? "" : `<div class="muted">Sin señales de peligro en su contenido.</div>`;
+    const ind = r.indicadores && (r.indicadores.urls.length || r.indicadores.ips.length) ? `<details><summary>Direcciones que contiene (${r.indicadores.urls.length} URL, ${r.indicadores.ips.length} IP)</summary><div class="objs">
+      ${[...r.indicadores.urls, ...r.indicadores.ips].slice(0, 40).map((x) => `<span class="mono ${r.indicadores.enRed.some((y) => x.toLowerCase().includes(y)) ? "chip s4" : ""}">${esc(x)}</span>`).join("")}</div></details>` : "";
+    let reg = "";
+    if (r.clase === "registro") {
+      const incs = (r.incidentes || []).slice(0, 8);
+      reg = `<div class="muted" style="margin:4px 0 8px">${esc(r.formato)} · ${fmtNum(r.evs.length)} eventos${isFinite(r.desde) ? ` · ${fmtFecha(r.desde)} a ${fmtFecha(r.hasta)}` : ""} · ${(r.detecciones || []).length} detecciones · ${(r.incidentes || []).length} incidentes</div>
+        ${incs.length ? `<div>${incs.map((x) => `<div class="inc-mini">${V.anillo(x.score, x.banda.sev, 38)}<div><b>${esc(x.titulo)}</b><div class="muted" style="font-size:12px">${fmtFecha(x.ts)} · ${x.partes ? x.partes.length : ""} detección(es)</div></div></div>`).join("")}</div>`
+          : `<div class="muted">Los detectores no encontraron nada en este registro.</div>`}
+        ${(r.detecciones || []).length ? `<details><summary>Ver las ${r.detecciones.length} detecciones</summary><table class="t"><tbody>${r.detecciones.slice(0, 200).map((d) => `<tr><td class="mono" style="white-space:nowrap">${fmtFecha(d.ts)}</td><td><span class="chip s${d.sev}">${V.SEV[d.sev]}</span></td><td>${esc(d.titulo)}</td></tr>`).join("")}</tbody></table></details>` : ""}`;
+    }
+    if (r.clase === "ioc") reg = `<div class="muted" style="margin:4px 0 8px">Lista de ${r.ioc.length} indicadores · ${r.ioc_vistos.length ? `<b style="color:#ff6b75">${r.ioc_vistos.length} aparecieron en la red</b>: ${esc(r.ioc_vistos.slice(0, 8).join(", "))}` : "ninguno apareció en la red en la ventana en vivo"}</div>`;
+    return `<div class="panel lab-c"><h3><span class="chip ${cls}">${txt}</span> ${esc(r.nombre)} <span style="flex:1"></span>
+        ${r._bytes ? `<button class="btn peq" data-lab-sumar="${i}" title="Suma este archivo al análisis en vivo (aparece en Incidentes junto a los datos reales)">＋ Sumar al análisis en vivo</button>` : ""}
+        <button class="btn peq" data-lab-quitar="${i}">Quitar</button></h3>
+      <div class="lab-cuerpo"><dl class="lab-dl">${fila("Tipo real", esc(r.tipoNombre))}${fila("Tamaño", fmtBytes(r.tam))}${fila("SHA-256", `<span class="mono" style="word-break:break-all">${esc(r.sha256)}</span>`)}
+          ${r.pe ? fila("Ejecutable", esc(`${r.pe.tipo}, ${r.pe.arquitectura}, compilado ${r.pe.compilado}, ${r.pe.firmado ? "con firma digital" : "SIN firma digital"}`)) : ""}
+          ${r.contenido ? fila("Contiene", esc(r.contenido.slice(0, 12).join(", ") + (r.contenido.length > 12 ? ` y ${r.contenido.length - 12} más` : ""))) : ""}
+          ${fila("Analizado", fmtFecha(r.cargado))}</dl>
+        <div class="lab-res">${reg}${hall}${bloqueVT}${ind}${r.error ? `<div class="err">${esc(r.error)}</div>` : ""}</div></div></div>`;
+  }
+  function renderLab() {
+    const s = $("#t-lab");
+    if (!s) return;
+    s.innerHTML = `
+      <div class="panel lab-zona" id="labZona"><div>
+        <h2 style="margin:0 0 6px">Análisis de archivos</h2>
+        <div class="muted" style="max-width:820px">Arrastra aquí un archivo, o varios. Se analizan <b>en este navegador</b>, sin mezclarse con los datos en vivo y sin subirse a ninguna parte.
+          <b>Registros</b> (FortiGate, Windows, Linux, Entra ID, Microsoft 365, CEF) pasan por los detectores de SAURON. <b>Listas de IOC</b> se cruzan con la red.
+          <b>Cualquier otro archivo</b> (adjunto sospechoso, ejecutable, Office, PDF, comprimido, script) se revisa por dentro y se consulta su huella en VirusTotal.</div></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" id="labElegir">⤓ Elegir archivos</button>${lab.items.length ? `<button class="btn" id="labCsv">⬇ Resultados (CSV)</button><button class="btn" id="labLimpiar">Vaciar</button>` : ""}</div>
+      </div>
+      ${lab.trabajando ? `<div class="muted" style="margin:12px 2px">Analizando ${lab.trabajando} archivo(s)…</div>` : ""}
+      ${lab.items.length ? lab.items.map(tarjetaLab).join("") : `<div class="vacio">Todavía no analizas archivos en esta sesión.</div>`}`;
+    $("#labElegir").onclick = () => $("#archivoLab").click();
+    const z = $("#labZona");
+    z.ondragover = (e) => { e.preventDefault(); z.classList.add("encima"); };
+    z.ondragleave = () => z.classList.remove("encima");
+    z.ondrop = (e) => { e.preventDefault(); z.classList.remove("encima"); analizarLab(e.dataTransfer.files); };
+    const lim = $("#labLimpiar"); if (lim) lim.onclick = () => { lab.items = []; renderLab(); pintarBadgeLab(); };
+    const cs = $("#labCsv"); if (cs) cs.onclick = () => descargar(`SAURON-analisis-archivos-${diaDe(Date.now())}.csv`, "\ufeff" + csvLab([["Archivo", "Veredicto", "Tipo real", "Tamaño", "SHA-256", "VirusTotal", "Hallazgos"],
+      ...lab.items.filter((r) => r.sha256).map((r) => [r.nombre, V.laboratorio.veredicto(r)[1], r.tipoNombre, r.tam, r.sha256,
+        r.vt ? (r.vt.encontrado ? `${r.vt.malicioso}/${r.vt.total}` : "desconocido") : "", r.hallazgos.map((h) => `${V.laboratorio.SEV[h[0]]}: ${h[1]}`).join(" | ")])]));
+    $$("[data-lab-quitar]", s).forEach((b) => (b.onclick = () => { lab.items.splice(+b.dataset.labQuitar, 1); renderLab(); pintarBadgeLab(); }));
+    $$("[data-lab-vt]", s).forEach((b) => (b.onclick = () => consultarVTLab(lab.items[+b.dataset.labVt])));
+    $$("[data-lab-sumar]", s).forEach((b) => (b.onclick = async () => {
+      const r = lab.items[+b.dataset.labSumar];
+      const reg = await agregar(r.nombre, r._bytes);
+      if (reg) { analizar(); toast(`«${r.nombre}» se sumó al análisis en vivo: revisa Incidentes`); }
+    }));
+  }
+
   // ================================================================== análisis
   function analizar(opc) {
     est.eventos = est.archivos.flatMap((a) => a.evs).sort((a, b) => a.ts - b.ts);
@@ -4310,6 +4624,7 @@ nav.tabs button .n.alerta { background: none; color: #ff3b4e; }
     if (t === "defensa") renderDefensa();
     if (t === "historial") renderHistorial();
     if (t === "cobertura") V.cobertura.render($("#t-cobertura"), est, esc);
+    if (t === "lab") renderLab();
     if (t === "eventos") renderEventos();
     $("#novedades").classList.add("oculto");
     window.scrollTo(0, 0);
@@ -6424,7 +6739,8 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
   // ================================================================== arranque
   function iniciar() {
     $$("#tabs button").forEach((b) => b.addEventListener("click", () => irTab(b.dataset.tab)));
-    $("#bCargar").onclick = () => $("#archivo").click();
+    $("#bCargar").onclick = () => (OFICIAL ? (irTab("lab"), $("#archivoLab").click()) : $("#archivo").click());
+    $("#archivoLab").onchange = (e) => { analizarLab(e.target.files); e.target.value = ""; };
     $("#archivo").onchange = (e) => { cargarArchivos(e.target.files); e.target.value = ""; };
     $("#bDemo").onclick = cargarDemo;
     $("#bPresentar").onclick = () => tourIniciar(0);
@@ -6514,7 +6830,7 @@ ${est.archivos.filter((a) => archivosInc.includes(a.nombre)).map((a) => `<tr><td
     // identidad de la edición
     $("#edBadge").textContent = OFICIAL ? `OFICIAL · ${VERSION_APP.replace(/\.0$/, "")}` : BETA ? "BETA · DEMOSTRACIÓN" : "DESARROLLO";
     $("#edSub").textContent = OFICIAL ? "Centro de Operaciones de Seguridad" : BETA ? "Edición de demostración · datos ficticios" : "Centro de operaciones de seguridad";
-    if (OFICIAL) { const bc = $("#bCargar"); bc.textContent = "⤓ Analizar archivos"; bc.classList.remove("pri"); bc.title = "Analiza registros exportados a mano (se suman a los datos en vivo, avisando en la franja)"; }
+    if (OFICIAL) { const bc = $("#bCargar"); bc.textContent = "⤓ Analizar archivos"; bc.classList.remove("pri"); bc.title = "Analiza archivos aparte: registros, listas de IOC o archivos sospechosos (pestaña Análisis de archivos)"; }
     if (BETA) $("#bVivo").style.display = "none"; // pintarVivo reescribe sus clases
     if (BETA) { $("#bDemo").textContent = "↺ Reiniciar demo"; $("#bDemo").title = "Vuelve a cargar el ataque simulado desde cero"; }
     if (BETA) { // la beta nunca toca la red real: carga el ataque simulado y, si se pidió, la presentación
